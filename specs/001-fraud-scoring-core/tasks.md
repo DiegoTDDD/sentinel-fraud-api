@@ -50,7 +50,7 @@
 
 ## Phase 7: Polish
 
-- [x] T023 [P] `Dockerfile` and `docker-compose.yml` (API + Postgres). Not built in the authoring environment (no Docker daemon); verify on first run
+- [x] T023 [P] `Dockerfile` and `docker-compose.yml` (API + Postgres). Verified on Windows + Docker 29.6: compose builds, Postgres healthy, scoring and alerts work end to end; model version reproduced identically (lgbm-v1-s42-88fcf4cd)
 - [x] T024 [P] GitHub Actions CI (ruff + pytest)
 - [x] T025 [P] README (EN + PT) with quickstart, architecture and model card
 - [x] T026 Latency check for SC-002 (p50 6.5 ms, p95 8.7 ms, p99 11.2 ms over 300 requests)
