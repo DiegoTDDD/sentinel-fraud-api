@@ -31,7 +31,7 @@ Features shipped: **001** fraud scoring core, **002** policy retrieval with an a
 | **Investigator** | One call turns an alert into a dossier: matched fraud typologies, evidence, recommended action, priority and the policy sections behind them (BM25 retrieval over a default pack plus each tenant's own policies). |
 | **Grounded AI** | An optional LLM (local Ollama or any OpenAI-compatible API) writes the summary; it never picks the action, and sentences citing unretrieved sections or contradicting the action are removed. Without a model, a template writes it. |
 | **Analyst desk** | A web dashboard served by the API itself: alert queue with a risk ruler per alert, case file, one-click investigation with clickable policy citations, decisions, and an overview of the score distribution. No build step, no third-party scripts, strict Content-Security-Policy. |
-| **Tested** | 101 tests, written before the code (Spec Kit + TDD), including a model-quality floor, retrieval and investigation evaluation sets, and LLM guardrails. |
+| **Tested** | 118 tests, written before the code (Spec Kit + TDD), including a model-quality floor, retrieval and investigation evaluation sets, and LLM guardrails. |
 
 ## Architecture
 
@@ -87,7 +87,7 @@ curl -X POST localhost:8000/v1/transactions/score \
   -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
   -d '{"external_id":"tx-1","customer_id":"c1","amount":420,"currency":"USD",
        "merchant_category":"jewelry","channel":"ecommerce","country":"NG",
-       "timestamp":"2026-11-30T03:10:00Z"}'
+       "timestamp":"2026-11-30T03:10:00-03:00"}'
 ```
 
 ```json
@@ -111,6 +111,10 @@ With Docker and PostgreSQL:
 ```bash
 docker compose up --build
 ```
+
+## Timestamps
+
+Send each transaction's timestamp with the offset of the place where it happened, for example `2026-11-30T22:00:00-03:00` for 22:00 in Brasília. Sentinel stores it in UTC but computes time-of-day signals (night-time activity) from the local hour, which is how the model was trained. A timestamp in UTC (`Z`) is taken as is, so a 22:00 purchase in Brasília sent as `01:00Z` would be read as night-time.
 
 ## API
 
@@ -186,9 +190,35 @@ SENTINEL_LLM_BASE_URL=http://host.docker.internal:11434/v1 docker compose up --b
 
 The public demo runs without a model (template narrator).
 
+## Review and known limitations
+
+After the three features shipped, a full review (coverage run, code read-through, targeted probes, abuse tests against the public demo) found eight problems. All are fixed with regression tests in `tests/test_hardening.py`; details in [specs/004-review-hardening](specs/004-review-hardening/spec.md):
+
+| Found | Fix |
+|---|---|
+| Night-time signal computed in UTC, but the model was trained on local time: a 22:00 purchase in Brasília was read as 01:00, night | Local hour taken from the client's offset; storage stays UTC |
+| Any visitor could change the shared demo's threshold, publish policy text to everyone, and seed without limit | Demo settings and policies are read-only; sample data limited to one load per minute |
+| Policy ESC-4.1 says a confirmed fraud in the last 90 days means P1; the code escalated one level, with no time window | 90-day window, P1, policy text aligned |
+| Sample data could be loaded into any tenant, including real ones | Only the demo tenant, or with `SENTINEL_ALLOW_SAMPLE_DATA=true` locally |
+| Dashboard stuck on "Opening the case file." if a request failed | Error messages on every view |
+| `/health` said ok with the database down | Health runs `SELECT 1`, 503 when unreachable |
+| Policy titles were placed unescaped inside the LLM prompt's markup | Escaped |
+| The CLI had no tests | Tested |
+
+**What this project is not (yet):** it is a portfolio-grade system, not a production deployment at a bank.
+
+- **Synthetic data only.** The metrics show the pipeline works end to end; they say nothing about performance on a real portfolio, which would need labelled production data, calibration and drift monitoring.
+- **No database migrations.** Tables are created with `create_all`, which adds new tables but not new columns. A real deployment needs Alembic.
+- **One key per tenant.** No named analyst accounts, roles or audit log of who decided what.
+- **Limited abuse protection.** Only sample loading is rate-limited, in memory, per process.
+- **Keyword retrieval.** BM25 finds policies by shared words; it misses paraphrases that semantic search would catch.
+- **Small local LLM.** `llama3.2:3b` sometimes cites a valid but less relevant section; the guardrails keep it grounded, not insightful.
+- **Fixed currency rates** for amount normalisation.
+- **Free hosting.** The demo sleeps after inactivity (first request can take about a minute) and its data resets on restart.
+
 ## How it was built
 
-Spec-driven with [GitHub Spec Kit](https://github.com/github/spec-kit): [constitution](.specify/memory/constitution.md) → spec (with clarifications) → plan → tasks → implementation, for each feature: [001 scoring core](specs/001-fraud-scoring-core/spec.md), [002 investigator](specs/002-investigator-agent/spec.md) and [003 analyst desk](specs/003-analyst-dashboard/spec.md). Tests were written before each module.
+Spec-driven with [GitHub Spec Kit](https://github.com/github/spec-kit): [constitution](.specify/memory/constitution.md) → spec (with clarifications) → plan → tasks → implementation, for each feature: [001 scoring core](specs/001-fraud-scoring-core/spec.md), [002 investigator](specs/002-investigator-agent/spec.md), [003 analyst desk](specs/003-analyst-dashboard/spec.md) and [004 review hardening](specs/004-review-hardening/spec.md). Tests were written before each module.
 
 ## Project layout
 
@@ -207,8 +237,9 @@ src/sentinel/
   models.py      SQLAlchemy entities
   schemas.py     request/response contracts
   cli.py         generate | train | create-tenant
-tests/           101 tests: features, data, model quality, API, alerts, isolation,
-                 retrieval, investigator, guardrails, dashboard (+1 live LLM test, opt-in)
+tests/           118 tests: features, data, model quality, API, alerts, isolation,
+                 retrieval, investigator, guardrails, dashboard, review regressions
+                 (+1 live LLM test, opt-in)
 ```
 
 ---
@@ -223,10 +254,12 @@ O Sentinel é o backend de um SaaS para times de prevenção a fraude. Empresas 
 
 **Investigador (entrega 002):** para cada alerta, monta um dossiê com os padrões de fraude encontrados, as evidências, a ação recomendada, a prioridade e as seções de política que se aplicam (busca BM25 no pacote padrão e nas políticas próprias de cada empresa). Um modelo de linguagem opcional (Ollama local ou API compatível com OpenAI) escreve o resumo, mas nunca decide a ação; frases que citam seções não recuperadas ou que contradizem a ação são removidas. Testado ao vivo com `llama3.2:3b`: o teste revelou uma frase que sugeria outra ação, o que levou à checagem de coerência.
 
-**Destaques:** explicação das 3 principais razões de cada score; isolamento total entre empresas, com testes próprios; o mesmo código de features no treino e em produção; avaliação com divisão temporal e um padrão de fraude difícil de propósito, para não inflar as métricas; versão do modelo atrelada aos parâmetros e à impressão digital dos dados; p95 de 8,7 ms por requisição; 101 testes escritos antes do código.
+**Destaques:** explicação das 3 principais razões de cada score; isolamento total entre empresas, com testes próprios; o mesmo código de features no treino e em produção; avaliação com divisão temporal e um padrão de fraude difícil de propósito, para não inflar as métricas; versão do modelo atrelada aos parâmetros e à impressão digital dos dados; p95 de 8,7 ms por requisição; 118 testes escritos antes do código.
 
 **Métricas do modelo de referência** (holdout temporal com 25 mil transações): ROC-AUC 0,994, PR-AUC 0,904, recall de 89,6% com 1% de falso positivo. Os dados são sintéticos: os números mostram que o pipeline funciona de ponta a ponta, não o desempenho numa carteira real.
 
 **Como rodar:** `pip install -e ".[dev]"`, depois `sentinel train`, `sentinel create-tenant "Acme Bank"` e `make run`. A documentação interativa fica em `http://localhost:8000/docs`.
 
 **Painel do analista (entrega 003):** site servido pela própria API, com fila de alertas ordenada por risco (cada linha tem uma régua com o score e o limite da empresa), pasta do caso, investigação com um clique e citações clicáveis, registro de decisão e visão geral com a distribuição dos scores. Sem etapa de build, sem scripts de terceiros e com política de segurança de conteúdo restrita. O teste no navegador revelou que uma compra de US$ 2,55 era explicada como "valor alto"; a explicação foi corrigida e ganhou teste.
+
+**Revisão e limitações:** uma revisão completa depois das três entregas encontrou oito problemas, todos corrigidos com testes: o sinal de "madrugada" era calculado em UTC (uma compra às 22h em Brasília virava 1h da manhã); qualquer visitante podia alterar o demo compartilhado; a regra de 90 dias da política não era aplicada; dados de exemplo podiam entrar em empresas reais; o painel travava em caso de erro; o `/health` não checava o banco; títulos de políticas iam sem escape para o prompt; e a linha de comando não tinha testes. O projeto é de nível portfólio, não de produção: usa só dados sintéticos, não tem migrações de banco, não tem contas individuais de analista nem trilha de auditoria, e a busca de políticas é por palavras-chave.

@@ -102,12 +102,23 @@ function show(view) {
   }
 }
 
+function failure(target, what, error) {
+  if (error.status === 401) return; // signOut already shows the sign-in screen
+  const reason = error instanceof ApiError ? error.message : "the server did not respond";
+  target.replaceChildren(el("p", { class: "error", role: "alert" },
+    `Could not ${what}: ${reason}. Reload the page to try again.`));
+}
+
 async function route() {
   if (!state.key) { show("signin"); return; }
   const view = location.hash === "#/overview" ? "overview" : "queue";
   show(view);
-  if (view === "overview") await renderOverview();
-  else await loadQueue(true);
+  try {
+    if (view === "overview") await renderOverview();
+    else await loadQueue(true);
+  } catch (e) {
+    failure(view === "overview" ? $("figures") : $("queue-count"), `load the ${view}`, e);
+  }
 }
 
 // ---------------------------------------------------------------- sign in
@@ -214,10 +225,15 @@ async function openCase(id, focus) {
   }
   const box = $("case");
   box.replaceChildren(el("p", { class: "placeholder" }, "Opening the case file."));
-  const alert = await api(`/v1/alerts/${id}`);
-  let investigation = null;
-  try { investigation = await api(`/v1/alerts/${id}/investigation`); } catch (e) { if (e.status !== 404) throw e; }
-  renderCase(alert, investigation);
+  try {
+    const alert = await api(`/v1/alerts/${id}`);
+    let investigation = null;
+    try { investigation = await api(`/v1/alerts/${id}/investigation`); } catch (e) { if (e.status !== 404) throw e; }
+    renderCase(alert, investigation);
+  } catch (e) {
+    failure(box, "open this case", e);
+    return;
+  }
   if (focus) box.querySelector("h1")?.focus();
 }
 
@@ -391,7 +407,7 @@ $("signin-form").addEventListener("submit", (e) => {
   signIn(key);
 });
 $("signout").addEventListener("click", () => signOut());
-$("more").addEventListener("click", () => loadQueue(false));
+$("more").addEventListener("click", () => loadQueue(false).catch((e) => failure($("queue-count"), "load more alerts", e)));
 $("seed").addEventListener("click", (e) => seed(e.currentTarget, $("seed-status")));
 $("seed-overview").addEventListener("click", (e) => seed(e.currentTarget, $("seed-overview-status")));
 for (const b of document.querySelectorAll("[data-status]")) {
@@ -400,7 +416,7 @@ for (const b of document.querySelectorAll("[data-status]")) {
     state.selected = null;
     for (const o of document.querySelectorAll("[data-status]")) o.setAttribute("aria-pressed", String(o === b));
     $("case").replaceChildren(el("p", { class: "placeholder" }, "Select an alert to open its case file."));
-    loadQueue(true);
+    loadQueue(true).catch((e) => failure($("queue-count"), "load the queue", e));
   });
 }
 window.addEventListener("hashchange", () => route().catch(() => {}));

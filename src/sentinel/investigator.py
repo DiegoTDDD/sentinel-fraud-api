@@ -42,7 +42,6 @@ ACTION_TEXT = {
     "manual_review": "review the customer's recent activity manually",
     "release": "release the transaction and record it as legitimate",
 }
-PRIORITY_UP = {"P3": "P2", "P2": "P1", "P1": "P1"}
 
 
 @dataclass
@@ -120,7 +119,7 @@ def detect_typologies(ev: Evidence) -> list[str]:
             and "account_takeover" not in found):
         found.append("foreign_new_category")
 
-    if online and ev.tx["timestamp"].hour < 6:
+    if online and _flag(ev, "is_night"):  # local-time feature, not the stored UTC hour
         found.append("night_ecommerce")
     return found
 
@@ -132,8 +131,8 @@ def recommend(typologies: list[str], score: float, prior_confirmed: int,
     else:
         action = "manual_review" if score >= 0.4 else "release"
     priority = "P1" if score >= 0.9 else "P2" if score >= threshold else "P3"
-    if prior_confirmed:
-        priority = PRIORITY_UP[priority]
+    if prior_confirmed:  # confirmed fraud in the last 90 days (ESC-4.1, ESC-4.2)
+        priority = "P1"
     return action, priority
 
 
@@ -144,7 +143,7 @@ def evidence_lines(ev: Evidence) -> list[str]:
     lines = [f"Risk score {ev.score:.3f} against an alert threshold of {ev.threshold:.2f}"]
     category = tx["merchant_category"].replace("_", " ")
     lines.append(f"{tx['amount']:,.2f} {tx['currency']}, {category} merchant, {tx['channel']}, "
-                 f"{tx['country']}, {tx['timestamp']:%H:%M}")
+                 f"{tx['country']}, {tx['timestamp']:%H:%M} UTC")
     if ev.recent_24h:
         online = sum(1 for t in ev.recent_24h if t["channel"] == "ecommerce")
         lines.append(f"{len(ev.recent_24h)} earlier transactions in the previous 24 hours "
@@ -159,7 +158,7 @@ def evidence_lines(ev: Evidence) -> list[str]:
         lines.append(f"First purchase in the {tx['merchant_category']} category")
     if ev.prior_confirmed_fraud:
         lines.append(f"Customer has {ev.prior_confirmed_fraud} alert(s) previously confirmed "
-                     "as fraud")
+                     "as fraud in the last 90 days")
     lines.extend(f"Model signal: {r}" for r in ev.reasons if r != "No unusual patterns detected")
     return lines
 

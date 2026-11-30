@@ -8,7 +8,7 @@ from __future__ import annotations
 import math
 from collections import Counter
 from dataclasses import asdict
-from datetime import timedelta
+from datetime import timedelta, timezone
 from typing import Protocol
 
 from sqlalchemy import func, select
@@ -44,6 +44,7 @@ class AlreadyDecided(Exception):
 
 
 DEFAULT_PACK = load_default_pack()
+REPEAT_VICTIM_WINDOW = timedelta(days=90)  # policies ESC-4.1 and ESC-4.2
 
 
 def create_tenant(session: Session, name: str,
@@ -116,7 +117,8 @@ def score_transaction(session: Session, tenant: Tenant, data: TransactionIn,
         return _to_out(existing), False
 
     payload = data.model_dump()
-    features = compute_features(payload, _history(session, tenant, data))
+    features = compute_features(payload, _history(session, tenant, data),
+                                local_hour=data.local_hour)
     (pred,) = scorer.predict([features])
     tx = Transaction(tenant_id=tenant.id, **payload, risk_score=pred.score,
                      risk_level=risk_level(pred.score, tenant.alert_threshold),
@@ -192,7 +194,9 @@ def gather_evidence(session: Session, tenant: Tenant, alert: Alert) -> Evidence:
     prior = session.scalar(
         select(func.count()).select_from(Alert).join(Transaction).where(
             Alert.tenant_id == tenant.id, Alert.id != alert.id,
-            Alert.decision == "confirmed_fraud", Transaction.customer_id == tx.customer_id)
+            Alert.decision == "confirmed_fraud", Transaction.customer_id == tx.customer_id,
+            Transaction.timestamp >= tx.timestamp - REPEAT_VICTIM_WINDOW,
+            Transaction.timestamp <= tx.timestamp)
     )
     features = {k: (float("nan") if v is None else v) for k, v in tx.features.items()}
     return Evidence(alert_id=alert.id, score=tx.risk_score, threshold=tenant.alert_threshold,
@@ -320,8 +324,11 @@ def seed_demo(session: Session, tenant: Tenant, scorer: Scorer, customers: int, 
     if existing >= SEED_TX_LIMIT:
         raise SeedLimitReached(existing)
     df = generate_transactions(n_customers=customers, days=days, seed=seed)
-    now = utcnow().replace(minute=0, second=0, microsecond=0)
-    shift = now - (START + timedelta(days=days))
+    # The generator works in local time; sample data is set in Brasilia time (UTC-3)
+    # and sent with its offset, like a real client would.
+    brasilia = timezone(timedelta(hours=-3))
+    now_local = (utcnow() - timedelta(hours=3)).replace(minute=0, second=0, microsecond=0)
+    shift = now_local - (START + timedelta(days=days))
     alerts = 0
     for row in df.to_dict("records"):
         data = TransactionIn(
@@ -329,7 +336,7 @@ def seed_demo(session: Session, tenant: Tenant, scorer: Scorer, customers: int, 
             customer_id=f"s{seed}-{row['customer_id']}", amount=float(row["amount"]),
             currency=row["currency"], merchant_category=row["merchant_category"],
             channel=row["channel"], country=row["country"],
-            timestamp=row["timestamp"].to_pydatetime() + shift)
+            timestamp=(row["timestamp"].to_pydatetime() + shift).replace(tzinfo=brasilia))
         result, _ = score_transaction(session, tenant, data, scorer)
         alerts += result.alert_id is not None
     return {"seed": seed, "transactions": len(df), "alerts": alerts}

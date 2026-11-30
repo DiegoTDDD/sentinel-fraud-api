@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from sentinel.config import CHANNELS, MERCHANT_CATEGORIES, SUPPORTED_CURRENCIES
 
@@ -21,6 +21,22 @@ class TransactionIn(BaseModel):
     channel: str
     country: str = Field(min_length=2, max_length=2)
     timestamp: datetime
+    # Hour of day in the offset the client sent (local time). Derived, never read from input.
+    local_hour: int | None = Field(default=None, exclude=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _capture_local_hour(cls, data):
+        if isinstance(data, dict):
+            data = dict(data)
+            data.pop("local_hour", None)
+            ts = data.get("timestamp")
+            try:
+                parsed = ts if isinstance(ts, datetime) else datetime.fromisoformat(str(ts))
+                data["local_hour"] = parsed.hour
+            except (TypeError, ValueError):
+                pass  # the timestamp field validator reports the error
+        return data
 
     @field_validator("currency")
     @classmethod

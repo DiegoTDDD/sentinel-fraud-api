@@ -8,6 +8,7 @@ that was not retrieved for the case is dropped (Constitution VI).
 
 from __future__ import annotations
 
+import html
 import re
 from typing import Protocol
 
@@ -68,7 +69,8 @@ class OpenAICompatibleClient:
 def build_messages(ev: Evidence, dossier: Dossier) -> list[dict[str, str]]:
     facts = "\n".join(f"- {line}" for line in dossier.evidence)
     policies = "\n".join(
-        f'<policy id="{c.section_id}" title="{c.title}">{c.excerpt}</policy>'
+        f'<policy id="{html.escape(c.section_id)}" title="{html.escape(c.title)}">'
+        f'{html.escape(c.excerpt, quote=False)}</policy>'
         for c in dossier.citations)
     user = (
         f"Alert id: {ev.alert_id}\n"

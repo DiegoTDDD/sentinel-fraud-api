@@ -36,7 +36,7 @@ Priority P1: model score of 0.90 or more, or a confirmed fraud on the same custo
 
 ## [ESC-4.2] Repeat victims
 
-When the customer already had an alert confirmed as fraud, escalate the new alert one priority level and review all open alerts for that customer together.
+When the customer had an alert confirmed as fraud in the 90 days before the new transaction, the new alert is priority P1, whatever its score, and all open alerts for that customer are reviewed together.
 
 ## [ESC-4.3] Alerts without a matching typology
 

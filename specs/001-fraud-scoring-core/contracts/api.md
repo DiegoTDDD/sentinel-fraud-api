@@ -25,9 +25,11 @@ All endpoints except `/health` require `X-API-Key`. Base path: `/v1`.
   "merchant_category": "electronics",
   "channel": "ecommerce",
   "country": "BR",
-  "timestamp": "2026-11-30T03:12:00Z"
+  "timestamp": "2026-11-30T03:12:00-03:00"
 }
 ```
+
+Send the timestamp with the local offset of the transaction: time-of-day signals use the local hour (feature 004, FR-401).
 
 ## Score response
 

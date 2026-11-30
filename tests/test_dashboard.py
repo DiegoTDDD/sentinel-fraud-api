@@ -28,7 +28,8 @@ def test_stats_are_tenant_scoped_and_consistent(client, tenants):
     assert empty["transactions"] == 0 and empty["mean_score"] is None
 
 
-def test_seed_generates_scored_activity_for_caller_only(client, tenants):
+def test_seed_generates_scored_activity_for_caller_only(client, tenants, monkeypatch):
+    monkeypatch.setenv("SENTINEL_ALLOW_SAMPLE_DATA", "true")
     r = client.post("/v1/demo/seed", json={"customers": 6, "days": 4}, headers=tenants["a"])
     assert r.status_code == 201
     body = r.json()
@@ -39,6 +40,7 @@ def test_seed_generates_scored_activity_for_caller_only(client, tenants):
 
 
 def test_seed_limits(client, tenants, monkeypatch):
+    monkeypatch.setenv("SENTINEL_ALLOW_SAMPLE_DATA", "true")
     h = tenants["a"]
     too_big = client.post("/v1/demo/seed", json={"customers": 81, "days": 4}, headers=h)
     assert too_big.status_code == 422

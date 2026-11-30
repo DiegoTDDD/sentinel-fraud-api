@@ -53,11 +53,14 @@ def to_brl(amount: float, currency: str) -> float:
     return amount * FX_TO_BRL[currency]
 
 
-def compute_features(tx: dict[str, Any], history: Sequence[dict[str, Any]]) -> dict[str, float]:
+def compute_features(tx: dict[str, Any], history: Sequence[dict[str, Any]],
+                     local_hour: int | None = None) -> dict[str, float]:
     """Compute features for ``tx`` from the same customer's earlier transactions.
 
     ``history`` may contain any transactions of the customer; only those strictly
-    before ``tx`` and within the last 30 days are used.
+    before ``tx`` and within the last 30 days are used. ``local_hour`` is the hour in
+    the client's own time zone; when omitted, the timestamp's hour is used (training
+    data is generated in local time).
     """
     ts = tx["timestamp"]
     amount_brl = to_brl(tx["amount"], tx["currency"])
@@ -87,7 +90,7 @@ def compute_features(tx: dict[str, Any], history: Sequence[dict[str, Any]]) -> d
         "tx_count_24h": float(len(recent)),
         "amount_sum_24h": sum(to_brl(h["amount"], h["currency"]) for h in recent),
         "seconds_since_last_tx": since_last,
-        "is_night": int(0 <= ts.hour < 6),
+        "is_night": int(0 <= (ts.hour if local_hour is None else local_hour) < 6),
         "is_new_merchant_category": new_category,
         "is_foreign_country": foreign,
         "channel_ecommerce": int(tx["channel"] == "ecommerce"),

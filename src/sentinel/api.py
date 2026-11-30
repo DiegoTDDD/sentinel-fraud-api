@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import math
+import os
 import random
+import time
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from importlib import resources
 from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from sentinel import __version__, services
@@ -39,6 +43,7 @@ from sentinel.schemas import (
     TransactionIn,
     TransactionOut,
 )
+from sentinel.security import hash_api_key
 
 DESCRIPTION = """
 Sentinel scores card transactions for fraud risk, explains every score in plain
@@ -67,6 +72,8 @@ def create_app(database_url: str | None = None, bundle=None, narrator=None) -> F
     app.state.session_factory = make_session_factory(engine)
     app.state.narrator = narrator or build_narrator(settings)
     app.state.demo_api_key = settings.demo_api_key
+    app.state.demo_key_hash = hash_api_key(settings.demo_api_key) if settings.demo_api_key else None
+    app.state.last_seed = {}  # tenant id -> monotonic time of the last seed (per process)
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
@@ -110,6 +117,24 @@ def get_tenant(session: SessionDep,
 
 TenantDep = Annotated[Tenant, Depends(get_tenant)]
 NOT_FOUND = HTTPException(status.HTTP_404_NOT_FOUND, "Not found")
+SEED_INTERVAL_SECONDS = 60
+
+
+def is_demo(request: Request, tenant: Tenant) -> bool:
+    return request.app.state.demo_key_hash == tenant.api_key_hash
+
+
+def forbid_on_demo(request: Request, tenant: Tenant) -> None:
+    """The demo tenant is shared by every visitor: its configuration is read-only."""
+    if is_demo(request, tenant):
+        raise HTTPException(status.HTTP_403_FORBIDDEN,
+                            "Not available on the shared demo tenant: settings and policies "
+                            "are read-only so the demo works for every visitor.")
+
+
+def sample_data_allowed(request: Request, tenant: Tenant) -> bool:
+    return is_demo(request, tenant) or os.getenv("SENTINEL_ALLOW_SAMPLE_DATA", "").lower() in {
+        "1", "true", "yes"}
 
 
 def _register_routes(app: FastAPI) -> None:
@@ -124,8 +149,15 @@ def _register_routes(app: FastAPI) -> None:
         return {"api_key": request.app.state.demo_api_key}
 
     @app.get("/health", tags=["ops"])
-    def health(request: Request) -> dict:
-        return {"status": "ok", "model_version": request.app.state.scorer.version}
+    def health(request: Request):
+        version = request.app.state.scorer.version
+        try:
+            with request.app.state.session_factory() as session:
+                session.execute(text("SELECT 1"))
+        except Exception:
+            return JSONResponse({"status": "degraded", "model_version": version,
+                                 "database": "unreachable"}, status_code=503)
+        return {"status": "ok", "model_version": version}
 
     @app.post("/v1/transactions/score", response_model=ScoreOut, status_code=201,
               tags=["scoring"], responses={200: {"description": "Duplicate: original result"}})
@@ -206,7 +238,9 @@ def _register_routes(app: FastAPI) -> None:
 
     @app.post("/v1/policies", response_model=PolicyDocumentOut, status_code=201,
               tags=["policies"])
-    def add_policy(body: PolicyIn, session: SessionDep, tenant: TenantDep) -> PolicyDocumentOut:
+    def add_policy(body: PolicyIn, request: Request, session: SessionDep,
+                   tenant: TenantDep) -> PolicyDocumentOut:
+        forbid_on_demo(request, tenant)
         try:
             doc = services.add_policy(session, tenant, body.title, body.content)
         except services.NoSections as exc:
@@ -215,7 +249,9 @@ def _register_routes(app: FastAPI) -> None:
                                  sections=len(doc.sections), created_at=doc.created_at)
 
     @app.delete("/v1/policies/{doc_id}", status_code=204, tags=["policies"])
-    def delete_policy(doc_id: int, session: SessionDep, tenant: TenantDep) -> Response:
+    def delete_policy(doc_id: int, request: Request, session: SessionDep,
+                      tenant: TenantDep) -> Response:
+        forbid_on_demo(request, tenant)
         if not services.delete_policy(session, tenant, doc_id):
             raise NOT_FOUND
         return Response(status_code=204)
@@ -239,6 +275,18 @@ def _register_routes(app: FastAPI) -> None:
     def seed(request: Request, session: SessionDep, tenant: TenantDep,
              body: SeedIn | None = None) -> dict:
         body = body or SeedIn()
+        if not sample_data_allowed(request, tenant):
+            raise HTTPException(status.HTTP_403_FORBIDDEN,
+                                "Sample data is only available on the demo tenant, or when "
+                                "SENTINEL_ALLOW_SAMPLE_DATA=true for local development.")
+        last = request.app.state.last_seed.get(tenant.id)
+        now = time.monotonic()
+        if last is not None and now - last < SEED_INTERVAL_SECONDS:
+            wait = math.ceil(SEED_INTERVAL_SECONDS - (now - last))
+            raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
+                                f"Sample data was just loaded. Try again in {wait} seconds.",
+                                headers={"Retry-After": str(wait)})
+        request.app.state.last_seed[tenant.id] = now
         try:
             return services.seed_demo(session, tenant, request.app.state.scorer,
                                       body.customers, body.days, random.randint(1, 10**6))
@@ -252,8 +300,9 @@ def _register_routes(app: FastAPI) -> None:
         return TenantSettings(alert_threshold=tenant.alert_threshold)
 
     @app.patch("/v1/tenant/settings", response_model=TenantSettings, tags=["tenant"])
-    def update_settings(body: TenantSettings, session: SessionDep,
+    def update_settings(body: TenantSettings, request: Request, session: SessionDep,
                         tenant: TenantDep) -> TenantSettings:
+        forbid_on_demo(request, tenant)
         services.update_threshold(session, tenant, body.alert_threshold)
         return TenantSettings(alert_threshold=tenant.alert_threshold)
 
