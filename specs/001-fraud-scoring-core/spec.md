@@ -2,7 +2,7 @@
 
 **Feature Branch**: `001-fraud-scoring-core`
 **Created**: 2026-11-30
-**Status**: Implementing public demo (FR-014, FR-015)
+**Status**: Implemented and deployed
 **Input**: User description: "Multi-tenant fraud scoring core for Sentinel: ingest transactions, score them for fraud risk with an explainable model, create alerts above a tenant threshold, and let analysts review and decide alerts through an API."
 
 ## User Scenarios & Testing *(mandatory)*

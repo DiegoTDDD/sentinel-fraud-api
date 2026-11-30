@@ -60,7 +60,7 @@
 - [x] T027 Write `tests/test_demo.py` (demo tenant created from env, idempotent on restart, `/` redirects to docs)
 - [x] T028 Implement demo tenant bootstrap and root redirect until T027 passes
 - [x] T029 [P] Honour `PORT` in the Docker image; add `render.yaml` blueprint
-- [ ] T030 Deploy to Render and verify the public URL end to end; publish the demo key in the README
+- [x] T030 Deploy to Render and verify the public URL end to end; publish the demo key in the README (live at https://sentinel-fraud-api-3ixu.onrender.com, verified 2026-11-30)
 
 ## Dependencies & Execution Order
 

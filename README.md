@@ -6,6 +6,13 @@
 
 [Português abaixo](#português)
 
+## Live demo
+
+**API docs:** https://sentinel-fraud-api-3ixu.onrender.com/docs  
+**Demo API key:** `demo-sentinel-2026` (click *Authorize* in the docs, paste the key, then try `POST /v1/transactions/score`)
+
+Runs on Render's free tier: the first request after a quiet period can take about a minute while the service wakes up, and demo data resets on restart (all data is synthetic).
+
 Sentinel is a SaaS backend for fraud teams. Client companies (tenants) send card transactions; Sentinel computes behavioural features from that customer's own history, scores the risk with a gradient-boosted model, explains the score with per-transaction SHAP contributions, and opens alerts for analysts above a threshold each tenant controls. Analysts review alerts and record decisions through the same API.
 
 This repository is the first feature (`001-fraud-scoring-core`). Next on the roadmap: RAG over compliance policies with an investigator agent (002) and the analyst dashboard (003).
@@ -132,6 +139,8 @@ tests/           38 tests: features, data, model quality, API, alerts, isolation
 ---
 
 ## Português
+
+**Demo online:** https://sentinel-fraud-api-3ixu.onrender.com/docs (chave de demonstração `demo-sentinel-2026`; clique em *Authorize* e teste `POST /v1/transactions/score`). Roda no plano gratuito do Render: a primeira chamada depois de um tempo parado pode levar cerca de um minuto.
 
 **API multi-tenant de detecção de fraude que pontua transações de cartão em milissegundos e explica cada decisão em linguagem simples.**
 
