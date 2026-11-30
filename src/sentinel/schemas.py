@@ -1,0 +1,131 @@
+"""Request and response models for the public API (v1)."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from sentinel.config import CHANNELS, MERCHANT_CATEGORIES, SUPPORTED_CURRENCIES
+
+
+class TransactionIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    external_id: str = Field(min_length=1, max_length=64)
+    customer_id: str = Field(min_length=1, max_length=64)
+    amount: float = Field(gt=0, le=10_000_000)
+    currency: str
+    merchant_category: str
+    channel: str
+    country: str = Field(min_length=2, max_length=2)
+    timestamp: datetime
+
+    @field_validator("currency")
+    @classmethod
+    def _currency(cls, v: str) -> str:
+        v = v.upper()
+        if v not in SUPPORTED_CURRENCIES:
+            raise ValueError(f"unsupported currency; use one of {', '.join(SUPPORTED_CURRENCIES)}")
+        return v
+
+    @field_validator("merchant_category")
+    @classmethod
+    def _category(cls, v: str) -> str:
+        v = v.lower()
+        if v not in MERCHANT_CATEGORIES:
+            options = ", ".join(MERCHANT_CATEGORIES)
+            raise ValueError(f"unknown merchant_category; use one of {options}")
+        return v
+
+    @field_validator("channel")
+    @classmethod
+    def _channel(cls, v: str) -> str:
+        v = v.lower()
+        if v not in CHANNELS:
+            raise ValueError(f"unknown channel; use one of {', '.join(CHANNELS)}")
+        return v
+
+    @field_validator("country")
+    @classmethod
+    def _country(cls, v: str) -> str:
+        if not v.isalpha():
+            raise ValueError("country must be an ISO 3166-1 alpha-2 code")
+        return v.upper()
+
+    @field_validator("timestamp")
+    @classmethod
+    def _timestamp(cls, v: datetime) -> datetime:
+        if v.tzinfo is not None:
+            v = v.astimezone(UTC).replace(tzinfo=None)
+        return v
+
+
+class BulkIn(BaseModel):
+    transactions: list[TransactionIn] = Field(min_length=1, max_length=500)
+
+
+class ScoreOut(BaseModel):
+    transaction_id: int
+    external_id: str
+    risk_score: float
+    risk_level: Literal["low", "medium", "high"]
+    reasons: list[str]
+    alert_id: int | None
+    model_version: str
+
+
+class BulkOut(BaseModel):
+    results: list[ScoreOut]
+
+
+class TransactionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    external_id: str
+    customer_id: str
+    amount: float
+    currency: str
+    merchant_category: str
+    channel: str
+    country: str
+    timestamp: datetime
+    risk_score: float
+    risk_level: str
+    reasons: list[str]
+    model_version: str
+
+
+class AlertOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    transaction_id: int
+    risk_score: float
+    status: str
+    decision: str | None
+    note: str | None
+    created_at: datetime
+    decided_at: datetime | None
+
+
+class AlertDetailOut(AlertOut):
+    transaction: TransactionOut
+
+
+class AlertPage(BaseModel):
+    items: list[AlertOut]
+    total: int
+    limit: int
+    offset: int
+
+
+class DecisionIn(BaseModel):
+    decision: Literal["confirmed_fraud", "legitimate"]
+    note: str | None = Field(default=None, max_length=1000)
+
+
+class TenantSettings(BaseModel):
+    alert_threshold: float = Field(gt=0, le=1)

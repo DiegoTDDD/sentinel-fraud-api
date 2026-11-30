@@ -1,0 +1,9 @@
+pyproject.toml
+src/sentinel/__init__.py
+src/sentinel/config.py
+src/sentinel.egg-info/PKG-INFO
+src/sentinel.egg-info/SOURCES.txt
+src/sentinel.egg-info/dependency_links.txt
+src/sentinel.egg-info/entry_points.txt
+src/sentinel.egg-info/requires.txt
+src/sentinel.egg-info/top_level.txt
