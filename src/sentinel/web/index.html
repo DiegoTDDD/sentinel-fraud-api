@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sentinel · Analyst desk</title>
+  <meta name="description" content="Fraud alert queue, investigations and decisions.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&display=swap">
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="bar" id="bar" hidden>
+    <a class="brand" href="#/queue">Sentinel</a>
+    <nav aria-label="Main">
+      <a href="#/queue" data-nav="queue">Queue</a>
+      <a href="#/overview" data-nav="overview">Overview</a>
+      <a href="/docs">API docs</a>
+    </nav>
+    <span class="who" id="who"></span>
+    <button class="quiet" id="signout" type="button">Sign out</button>
+  </header>
+
+  <main id="main" tabindex="-1">
+
+    <section class="signin" id="view-signin" hidden>
+      <h1>Analyst desk</h1>
+      <p class="lede">Work the fraud alert queue: open a case, run the investigator and record a decision.</p>
+      <form id="signin-form" novalidate>
+        <label for="key">Tenant API key</label>
+        <input id="key" name="key" type="password" autocomplete="off" spellcheck="false" required>
+        <p class="error" id="signin-error" role="alert"></p>
+        <div class="row">
+          <button class="primary" type="submit">Sign in</button>
+          <button class="secondary" id="use-demo" type="button" hidden>Use the demo key</button>
+        </div>
+      </form>
+      <p class="fine">The key stays in this browser tab and is cleared when you close it.</p>
+    </section>
+
+    <section class="desk" id="view-queue" hidden>
+      <div class="queue" aria-labelledby="queue-title">
+        <div class="queue-head">
+          <h1 id="queue-title">Alerts</h1>
+          <div class="toggle" role="group" aria-label="Alert status">
+            <button type="button" data-status="open" aria-pressed="true">Open</button>
+            <button type="button" data-status="decided" aria-pressed="false">Decided</button>
+          </div>
+        </div>
+        <p class="count" id="queue-count" aria-live="polite"></p>
+        <ol class="alerts" id="alerts"></ol>
+        <button class="secondary more" id="more" type="button" hidden>Show more</button>
+        <div class="empty" id="empty" hidden>
+          <p id="empty-text">No open alerts.</p>
+          <button class="primary" id="seed" type="button">Load sample activity</button>
+          <p class="fine" id="seed-status" aria-live="polite"></p>
+        </div>
+      </div>
+
+      <article class="case" id="case" aria-live="polite">
+        <p class="placeholder">Select an alert to open its case file.</p>
+      </article>
+    </section>
+
+    <section class="overview" id="view-overview" hidden>
+      <h1>Overview</h1>
+      <dl class="figures" id="figures"></dl>
+      <figure class="histogram">
+        <figcaption>How scores are spread across all scored transactions. The dashed line is your alert threshold.</figcaption>
+        <svg id="histogram" role="img" aria-labelledby="hist-desc" viewBox="0 0 640 260"></svg>
+        <p class="visually-hidden" id="hist-desc"></p>
+      </figure>
+      <div class="row">
+        <button class="secondary" id="seed-overview" type="button">Load sample activity</button>
+        <p class="fine" id="seed-overview-status" aria-live="polite"></p>
+      </div>
+    </section>
+
+  </main>
+
+  <template id="tpl-alert">
+    <li>
+      <button type="button" class="alert-row">
+        <span class="amount"></span>
+        <span class="meta"></span>
+        <span class="ruler" aria-hidden="true"><span class="tick"></span><span class="mark"></span></span>
+        <span class="score"></span>
+      </button>
+    </li>
+  </template>
+</body>
+</html>

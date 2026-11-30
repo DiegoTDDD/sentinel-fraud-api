@@ -71,3 +71,11 @@ def test_version_changes_when_training_data_changes():
     b = train_from_synthetic(n_customers=150, days=15, seed=6)
     assert a.version != b.version
     assert a.training["data_fingerprint"] != b.training["data_fingerprint"]
+
+
+def test_amount_reason_wording_matches_the_amount():
+    """Found in the UI check: a US$2.55 card check was explained as 'High amount'."""
+    from sentinel.ml import _reason
+
+    assert _reason("amount_log", math.log1p(13.51)).startswith("Very small amount (R$ 13.51)")
+    assert _reason("amount_log", math.log1p(2400)) == "High amount (R$ 2,400.00)"

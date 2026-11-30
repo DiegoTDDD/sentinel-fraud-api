@@ -8,14 +8,15 @@
 
 ## Live demo
 
+**Analyst desk:** https://sentinel-fraud-api-3ixu.onrender.com (click *Use the demo key*, then *Load sample activity*)  
 **API docs:** https://sentinel-fraud-api-3ixu.onrender.com/docs  
-**Demo API key:** `demo-sentinel-2026` (click *Authorize* in the docs, paste the key, then try `POST /v1/transactions/score`)
+**Demo API key:** `demo-sentinel-2026`
 
 Runs on Render's free tier: the first request after a quiet period can take about a minute while the service wakes up, and demo data resets on restart (all data is synthetic).
 
 Sentinel is a SaaS backend for fraud teams. Client companies (tenants) send card transactions; Sentinel computes behavioural features from that customer's own history, scores the risk with a gradient-boosted model, explains the score with per-transaction SHAP contributions, and opens alerts for analysts above a threshold each tenant controls. Analysts review alerts and record decisions through the same API.
 
-Features shipped: **001** fraud scoring core and **002** policy retrieval with an alert investigator. Next on the roadmap: the analyst dashboard (003).
+Features shipped: **001** fraud scoring core, **002** policy retrieval with an alert investigator, and **003** the analyst desk, a web dashboard to work the queue.
 
 ## Highlights
 
@@ -29,7 +30,8 @@ Features shipped: **001** fraud scoring core and **002** policy retrieval with a
 | **Fast** | p95 of 8.7 ms per scoring request on a laptop (target: 150 ms). |
 | **Investigator** | One call turns an alert into a dossier: matched fraud typologies, evidence, recommended action, priority and the policy sections behind them (BM25 retrieval over a default pack plus each tenant's own policies). |
 | **Grounded AI** | An optional LLM (local Ollama or any OpenAI-compatible API) writes the summary; it never picks the action, and sentences citing unretrieved sections or contradicting the action are removed. Without a model, a template writes it. |
-| **Tested** | 92 tests, written before the code (Spec Kit + TDD), including a model-quality floor, retrieval and investigation evaluation sets, and LLM guardrails. |
+| **Analyst desk** | A web dashboard served by the API itself: alert queue with a risk ruler per alert, case file, one-click investigation with clickable policy citations, decisions, and an overview of the score distribution. No build step, no third-party scripts, strict Content-Security-Policy. |
+| **Tested** | 101 tests, written before the code (Spec Kit + TDD), including a model-quality floor, retrieval and investigation evaluation sets, and LLM guardrails. |
 
 ## Architecture
 
@@ -127,8 +129,23 @@ docker compose up --build
 | GET / POST | `/v1/policies` | List policies; upload a Markdown policy (tenant-only) |
 | DELETE | `/v1/policies/{id}` | Delete a tenant policy |
 | GET / PATCH | `/v1/tenant/settings` | Read or change the alert threshold |
+| GET | `/v1/stats` | Counts and score histogram for the overview |
+| POST | `/v1/demo/seed` | Generate and score sample activity (max 80 customers, 21 days) |
 
 Full contract: [`specs/001-fraud-scoring-core/contracts/api.md`](specs/001-fraud-scoring-core/contracts/api.md). Interactive docs at `/docs`.
+
+## Analyst desk
+
+Open the site, sign in with the tenant key (or *Use the demo key* on the public demo), and on an empty tenant press *Load sample activity*: a few weeks of synthetic transactions for 40 customers are generated and scored by the real model, which fills the queue with realistic alerts.
+
+- **Queue:** open or decided alerts, highest risk first. Each row has a risk ruler: the dot is the score on a 0 to 1 scale and the tick is the tenant's alert threshold.
+- **Case file:** amount, merchant, channel, country and time; the model's reasons; *Investigate* runs the investigator and shows the action, priority, matched patterns, evidence and narrative, where each citation opens the policy it refers to.
+- **Decision:** *Confirm fraud* or *Mark legitimate*, with an optional note.
+- **Overview:** transactions scored, open and decided alerts, share confirmed as fraud, and the score histogram with the threshold.
+
+Built as one HTML file, one stylesheet and one ES module, served at `/app/` by FastAPI: same origin, one deploy, no build step. Server text is only rendered through text nodes (a test fails the build if `innerHTML` appears), and the page sends a strict Content-Security-Policy with no inline scripts.
+
+**Found while testing it in a browser:** a US$ 2.55 card check was explained by the model as "High amount", and the local LLM then repeated "a large amount" in its summary. The amount reason now distinguishes very small amounts (typical of card checks) from high ones, with a regression test.
 
 ## Investigator
 
@@ -171,7 +188,7 @@ The public demo runs without a model (template narrator).
 
 ## How it was built
 
-Spec-driven with [GitHub Spec Kit](https://github.com/github/spec-kit): [constitution](.specify/memory/constitution.md) → spec (with clarifications) → plan → tasks → implementation, for each feature: [001 scoring core](specs/001-fraud-scoring-core/spec.md) and [002 investigator](specs/002-investigator-agent/spec.md). Tests were written before each module.
+Spec-driven with [GitHub Spec Kit](https://github.com/github/spec-kit): [constitution](.specify/memory/constitution.md) → spec (with clarifications) → plan → tasks → implementation, for each feature: [001 scoring core](specs/001-fraud-scoring-core/spec.md), [002 investigator](specs/002-investigator-agent/spec.md) and [003 analyst desk](specs/003-analyst-dashboard/spec.md). Tests were written before each module.
 
 ## Project layout
 
@@ -186,18 +203,19 @@ src/sentinel/
   retrieval.py   policy section splitting and BM25 search
   llm.py         OpenAI-compatible client, LLM narrator and guardrails
   policies/      default policy pack (illustrative)
+  web/           analyst desk: index.html, app.css, app.js
   models.py      SQLAlchemy entities
   schemas.py     request/response contracts
   cli.py         generate | train | create-tenant
-tests/           92 tests: features, data, model quality, API, alerts, isolation,
-                 retrieval, investigator, guardrails (+1 live LLM test, opt-in)
+tests/           101 tests: features, data, model quality, API, alerts, isolation,
+                 retrieval, investigator, guardrails, dashboard (+1 live LLM test, opt-in)
 ```
 
 ---
 
 ## Português
 
-**Demo online:** https://sentinel-fraud-api-3ixu.onrender.com/docs (chave de demonstração `demo-sentinel-2026`; clique em *Authorize* e teste `POST /v1/transactions/score`). Roda no plano gratuito do Render: a primeira chamada depois de um tempo parado pode levar cerca de um minuto.
+**Demo online:** https://sentinel-fraud-api-3ixu.onrender.com (clique em *Use the demo key* e depois em *Load sample activity*). API: `/docs`, chave de demonstração `demo-sentinel-2026`. Roda no plano gratuito do Render: a primeira chamada depois de um tempo parado pode levar cerca de um minuto.
 
 **API multi-tenant de detecção de fraude que pontua transações de cartão em milissegundos e explica cada decisão em linguagem simples.**
 
@@ -205,10 +223,10 @@ O Sentinel é o backend de um SaaS para times de prevenção a fraude. Empresas 
 
 **Investigador (entrega 002):** para cada alerta, monta um dossiê com os padrões de fraude encontrados, as evidências, a ação recomendada, a prioridade e as seções de política que se aplicam (busca BM25 no pacote padrão e nas políticas próprias de cada empresa). Um modelo de linguagem opcional (Ollama local ou API compatível com OpenAI) escreve o resumo, mas nunca decide a ação; frases que citam seções não recuperadas ou que contradizem a ação são removidas. Testado ao vivo com `llama3.2:3b`: o teste revelou uma frase que sugeria outra ação, o que levou à checagem de coerência.
 
-**Destaques:** explicação das 3 principais razões de cada score; isolamento total entre empresas, com testes próprios; o mesmo código de features no treino e em produção; avaliação com divisão temporal e um padrão de fraude difícil de propósito, para não inflar as métricas; versão do modelo atrelada aos parâmetros e à impressão digital dos dados; p95 de 8,7 ms por requisição; 92 testes escritos antes do código.
+**Destaques:** explicação das 3 principais razões de cada score; isolamento total entre empresas, com testes próprios; o mesmo código de features no treino e em produção; avaliação com divisão temporal e um padrão de fraude difícil de propósito, para não inflar as métricas; versão do modelo atrelada aos parâmetros e à impressão digital dos dados; p95 de 8,7 ms por requisição; 101 testes escritos antes do código.
 
 **Métricas do modelo de referência** (holdout temporal com 25 mil transações): ROC-AUC 0,994, PR-AUC 0,904, recall de 89,6% com 1% de falso positivo. Os dados são sintéticos: os números mostram que o pipeline funciona de ponta a ponta, não o desempenho numa carteira real.
 
 **Como rodar:** `pip install -e ".[dev]"`, depois `sentinel train`, `sentinel create-tenant "Acme Bank"` e `make run`. A documentação interativa fica em `http://localhost:8000/docs`.
 
-**Próxima entrega:** painel do analista (003).
+**Painel do analista (entrega 003):** site servido pela própria API, com fila de alertas ordenada por risco (cada linha tem uma régua com o score e o limite da empresa), pasta do caso, investigação com um clique e citações clicáveis, registro de decisão e visão geral com a distribuição dos scores. Sem etapa de build, sem scripts de terceiros e com política de segurança de conteúdo restrita. O teste no navegador revelou que uma compra de US$ 2,55 era explicada como "valor alto"; a explicação foi corrigida e ganhou teste.

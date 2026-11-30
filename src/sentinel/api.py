@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import random
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
+from importlib import resources
 from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
 from fastapi.responses import RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
 
 from sentinel import __version__, services
@@ -29,6 +32,9 @@ from sentinel.schemas import (
     PolicySearchHit,
     PolicySearchOut,
     ScoreOut,
+    SeedIn,
+    SeedOut,
+    StatsOut,
     TenantSettings,
     TransactionIn,
     TransactionOut,
@@ -60,8 +66,26 @@ def create_app(database_url: str | None = None, bundle=None, narrator=None) -> F
                   lifespan=lifespan)
     app.state.session_factory = make_session_factory(engine)
     app.state.narrator = narrator or build_narrator(settings)
+    app.state.demo_api_key = settings.demo_api_key
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        if request.url.path.startswith("/app"):
+            response.headers["Content-Security-Policy"] = CSP
+            response.headers["Referrer-Policy"] = "no-referrer"
+        return response
+
     _register_routes(app)
+    web_dir = resources.files("sentinel").joinpath("web")
+    app.mount("/app", StaticFiles(directory=str(web_dir), html=True), name="app")
     return app
+
+
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; "
+       "font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; "
+       "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 
 
 def get_session(request: Request) -> Iterator[Session]:
@@ -91,7 +115,13 @@ NOT_FOUND = HTTPException(status.HTTP_404_NOT_FOUND, "Not found")
 def _register_routes(app: FastAPI) -> None:
     @app.get("/", include_in_schema=False)
     def root() -> RedirectResponse:
-        return RedirectResponse("/docs")
+        return RedirectResponse("/app/")
+
+    @app.get("/demo-info", include_in_schema=False)
+    def demo_info(request: Request) -> dict:
+        if not request.app.state.demo_api_key:
+            raise NOT_FOUND
+        return {"api_key": request.app.state.demo_api_key}
 
     @app.get("/health", tags=["ops"])
     def health(request: Request) -> dict:
@@ -128,7 +158,7 @@ def _register_routes(app: FastAPI) -> None:
                     limit: Annotated[int, Query(ge=1, le=100)] = 20,
                     offset: Annotated[int, Query(ge=0)] = 0) -> AlertPage:
         items, total = services.list_alerts(session, tenant, status_, limit, offset)
-        return AlertPage(items=[AlertOut.model_validate(a) for a in items], total=total,
+        return AlertPage(items=[AlertDetailOut.model_validate(a) for a in items], total=total,
                          limit=limit, offset=offset)
 
     @app.get("/v1/alerts/{alert_id}", response_model=AlertDetailOut, tags=["alerts"])
@@ -200,6 +230,22 @@ def _register_routes(app: FastAPI) -> None:
                             excerpt=s.text[:280], score=score,
                             source="default" if s.document_id is None else "tenant",
                             document_id=s.document_id) for s, score in hits])
+
+    @app.get("/v1/stats", response_model=StatsOut, tags=["tenant"])
+    def get_stats(session: SessionDep, tenant: TenantDep) -> dict:
+        return services.stats(session, tenant)
+
+    @app.post("/v1/demo/seed", response_model=SeedOut, status_code=201, tags=["demo"])
+    def seed(request: Request, session: SessionDep, tenant: TenantDep,
+             body: SeedIn | None = None) -> dict:
+        body = body or SeedIn()
+        try:
+            return services.seed_demo(session, tenant, request.app.state.scorer,
+                                      body.customers, body.days, random.randint(1, 10**6))
+        except services.SeedLimitReached:
+            raise HTTPException(status.HTTP_409_CONFLICT,
+                                f"Sample activity is limited to tenants with fewer than "
+                                f"{services.SEED_TX_LIMIT:,} transactions") from None
 
     @app.get("/v1/tenant/settings", response_model=TenantSettings, tags=["tenant"])
     def read_settings(tenant: TenantDep) -> TenantSettings:

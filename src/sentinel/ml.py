@@ -19,6 +19,7 @@ from sentinel.features import FEATURE_NAMES, compute_features
 from sentinel.synthetic import generate_transactions
 
 MODEL_FORMAT = 1
+SMALL_AMOUNT_BRL = 50.0
 NUM_ROUNDS = 300
 
 
@@ -69,7 +70,10 @@ def _reason(feature: str, value: float) -> str | None:
         case "amount_to_customer_avg":
             return None if missing else f"Amount is {value:.1f}x this customer's average"
         case "amount_log":
-            return f"High amount (R$ {math.expm1(value):,.2f})"
+            brl = math.expm1(value)
+            if brl < SMALL_AMOUNT_BRL:
+                return f"Very small amount (R$ {brl:,.2f}), typical of card checks"
+            return f"High amount (R$ {brl:,.2f})"
         case "tx_count_24h":
             return f"{int(value)} earlier transactions in the last 24 hours"
         case "amount_sum_24h":

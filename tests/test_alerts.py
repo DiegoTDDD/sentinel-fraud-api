@@ -70,3 +70,11 @@ def test_invalid_decision_value(client, tenants):
     alert_id = score(client, h, "t1", 9000)["alert_id"]
     r = client.post(f"/v1/alerts/{alert_id}/decision", json={"decision": "maybe"}, headers=h)
     assert r.status_code == 422
+
+
+def test_alert_list_includes_transaction_summary(client, tenants):
+    h = tenants["a"]
+    score(client, h, "t1", 9000)
+    item = client.get("/v1/alerts", headers=h).json()["items"][0]
+    assert item["transaction"]["external_id"] == "t1"
+    assert item["transaction"]["amount"] == 9000

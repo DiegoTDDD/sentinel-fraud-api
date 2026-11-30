@@ -86,7 +86,7 @@ Tenants never see each other's transactions or alerts.
 - **FR-012**: System MUST expose a health endpoint and the active model version.
 - **FR-013**: System MUST provide a bulk scoring endpoint accepting up to 500 transactions per request.
 - **FR-014**: When `SENTINEL_DEMO_API_KEY` is set, System MUST ensure a demo tenant with that key exists at startup, without creating duplicates on restart.
-- **FR-015**: System MUST listen on the port given by the hosting platform (`PORT`) and redirect `/` to the interactive API docs.
+- **FR-015**: System MUST listen on the port given by the hosting platform (`PORT`) and redirect `/` to the interactive API docs (superseded by FR-301 in feature 003: `/` now opens the dashboard).
 
 ### Key Entities
 

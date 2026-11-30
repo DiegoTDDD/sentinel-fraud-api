@@ -116,7 +116,7 @@ class AlertDetailOut(AlertOut):
 
 
 class AlertPage(BaseModel):
-    items: list[AlertOut]
+    items: list[AlertDetailOut]
     total: int
     limit: int
     offset: int
@@ -185,3 +185,23 @@ class PolicySearchHit(BaseModel):
 class PolicySearchOut(BaseModel):
     query: str
     results: list[PolicySearchHit]
+
+
+class SeedIn(BaseModel):
+    customers: int = Field(default=40, ge=1, le=80)
+    days: int = Field(default=14, ge=1, le=21)
+
+
+class SeedOut(BaseModel):
+    seed: int
+    transactions: int
+    alerts: int
+
+
+class StatsOut(BaseModel):
+    transactions: int
+    alerts: dict[str, int]
+    decisions: dict[str, int]
+    mean_score: float | None
+    threshold: float
+    score_histogram: list[int]

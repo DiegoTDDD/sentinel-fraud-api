@@ -142,8 +142,9 @@ def recommend(typologies: list[str], score: float, prior_confirmed: int,
 def evidence_lines(ev: Evidence) -> list[str]:
     tx, f = ev.tx, ev.features
     lines = [f"Risk score {ev.score:.3f} against an alert threshold of {ev.threshold:.2f}"]
-    lines.append(f"{tx['amount']:,.2f} {tx['currency']} at a {tx['merchant_category']} merchant "
-                 f"via {tx['channel']} in {tx['country']} at {tx['timestamp']:%H:%M}")
+    category = tx["merchant_category"].replace("_", " ")
+    lines.append(f"{tx['amount']:,.2f} {tx['currency']}, {category} merchant, {tx['channel']}, "
+                 f"{tx['country']}, {tx['timestamp']:%H:%M}")
     if ev.recent_24h:
         online = sum(1 for t in ev.recent_24h if t["channel"] == "ecommerce")
         lines.append(f"{len(ev.recent_24h)} earlier transactions in the previous 24 hours "

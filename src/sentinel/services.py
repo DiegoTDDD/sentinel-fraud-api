@@ -275,3 +275,61 @@ def delete_policy(session: Session, tenant: Tenant, doc_id: int) -> bool:
 def search_policies(session: Session, tenant: Tenant, query: str,
                     limit: int) -> list[tuple[Section, float]]:
     return BM25Index(tenant_sections(session, tenant)).search(query, k=limit)
+
+
+# --------------------------------------------------------------- dashboard
+
+SEED_TX_LIMIT = 5000
+
+
+class SeedLimitReached(Exception):
+    pass
+
+
+def stats(session: Session, tenant: Tenant) -> dict:
+    scores = session.scalars(select(Transaction.risk_score)
+                             .where(Transaction.tenant_id == tenant.id)).all()
+    histogram = [0] * 10
+    for s in scores:
+        histogram[min(int(s * 10), 9)] += 1
+    alerts = dict(session.execute(
+        select(Alert.status, func.count()).where(Alert.tenant_id == tenant.id)
+        .group_by(Alert.status)).all())
+    decisions = dict(session.execute(
+        select(Alert.decision, func.count()).where(Alert.tenant_id == tenant.id,
+                                                   Alert.decision.is_not(None))
+        .group_by(Alert.decision)).all())
+    return {
+        "transactions": len(scores),
+        "alerts": {"open": alerts.get("open", 0), "decided": alerts.get("decided", 0)},
+        "decisions": {"confirmed_fraud": decisions.get("confirmed_fraud", 0),
+                      "legitimate": decisions.get("legitimate", 0)},
+        "mean_score": round(sum(scores) / len(scores), 4) if scores else None,
+        "threshold": tenant.alert_threshold,
+        "score_histogram": histogram,
+    }
+
+
+def seed_demo(session: Session, tenant: Tenant, scorer: Scorer, customers: int, days: int,
+              seed: int) -> dict:
+    """Generate synthetic activity ending now and score it in time order."""
+    from sentinel.synthetic import START, generate_transactions
+
+    existing = session.scalar(select(func.count()).select_from(Transaction)
+                              .where(Transaction.tenant_id == tenant.id)) or 0
+    if existing >= SEED_TX_LIMIT:
+        raise SeedLimitReached(existing)
+    df = generate_transactions(n_customers=customers, days=days, seed=seed)
+    now = utcnow().replace(minute=0, second=0, microsecond=0)
+    shift = now - (START + timedelta(days=days))
+    alerts = 0
+    for row in df.to_dict("records"):
+        data = TransactionIn(
+            external_id=f"seed{seed}-{row['external_id'].rsplit('-', 1)[-1]}",
+            customer_id=f"s{seed}-{row['customer_id']}", amount=float(row["amount"]),
+            currency=row["currency"], merchant_category=row["merchant_category"],
+            channel=row["channel"], country=row["country"],
+            timestamp=row["timestamp"].to_pydatetime() + shift)
+        result, _ = score_transaction(session, tenant, data, scorer)
+        alerts += result.alert_id is not None
+    return {"seed": seed, "transactions": len(df), "alerts": alerts}
