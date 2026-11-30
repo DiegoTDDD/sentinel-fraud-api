@@ -191,9 +191,9 @@ function alertRow(alert) {
 
 async function seed(button, statusEl) {
   button.disabled = true;
-  statusEl.textContent = "Generating and scoring about 800 transactions. This takes a few seconds.";
+  statusEl.textContent = "Generating and scoring a few hundred transactions. On the free demo server this can take up to a minute.";
   try {
-    const r = await api("/v1/demo/seed", { method: "POST", body: { customers: 40, days: 14 } });
+    const r = await api("/v1/demo/seed", { method: "POST", body: { customers: 25, days: 10 } });
     statusEl.textContent = `Added ${r.transactions} transactions, ${r.alerts} became alerts.`;
     state.selected = null;
     await route();

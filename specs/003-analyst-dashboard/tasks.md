@@ -17,4 +17,4 @@
 
 - [x] T308 Browser check on local Docker: wrong key rejected, demo key, seed (1,106 transactions, 25 alerts), investigate with local LLM, citation opens policy, decision moves alert to Decided, overview histogram. Found: 'High amount' reason on a US$2.55 card check (fixed with regression test) and 'a electronics' grammar in evidence (fixed)
 - [x] T309 README (EN + PT)
-- [ ] T310 Deploy and verify SC-301 on the public demo
+- [x] T310 Deploy and verify SC-301 on the public demo: public URL to a decided alert in 1 min 40 s (pass), but seeding 849 transactions took about 60 s on the free tier while the message said 'a few seconds'. Default sample reduced to 25 customers x 10 days and the message now states it can take up to a minute.

@@ -136,7 +136,7 @@ Full contract: [`specs/001-fraud-scoring-core/contracts/api.md`](specs/001-fraud
 
 ## Analyst desk
 
-Open the site, sign in with the tenant key (or *Use the demo key* on the public demo), and on an empty tenant press *Load sample activity*: a few weeks of synthetic transactions for 40 customers are generated and scored by the real model, which fills the queue with realistic alerts.
+Open the site, sign in with the tenant key (or *Use the demo key* on the public demo), and on an empty tenant press *Load sample activity*: ten days of synthetic transactions for 25 customers (a few hundred) are generated and scored by the real model, which fills the queue with realistic alerts.
 
 - **Queue:** open or decided alerts, highest risk first. Each row has a risk ruler: the dot is the score on a 0 to 1 scale and the tick is the tenant's alert threshold.
 - **Case file:** amount, merchant, channel, country and time; the model's reasons; *Investigate* runs the investigator and shows the action, priority, matched patterns, evidence and narrative, where each citation opens the policy it refers to.
