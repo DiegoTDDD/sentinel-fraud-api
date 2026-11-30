@@ -1,5 +1,7 @@
 # Sentinel
 
+[![CI](https://github.com/DiegoTDDD/sentinel-fraud-api/actions/workflows/ci.yml/badge.svg)](https://github.com/DiegoTDDD/sentinel-fraud-api/actions/workflows/ci.yml)
+
 **Multi-tenant fraud detection API that scores card transactions in milliseconds and explains every decision in plain language.**
 
 [Português abaixo](#português)
