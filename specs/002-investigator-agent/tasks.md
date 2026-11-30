@@ -36,7 +36,7 @@
 
 - [x] T215 README (EN + PT): investigator section, architecture update, LLM configuration
 - [x] T216 Latency check for SC-204 (template path): p50 4.8 ms, p95 8.2 ms over 100 calls
-- [ ] T217 Deploy and verify on the public demo
+- [x] T217 Deploy and verify on the public demo: investigate 241 ms (template narrator), account takeover -> block_card P2 with CARD-3.2 cited; policy search top 3 correct. Note: Render auto-deploy is not wired (service created from a public repo URL), so this deploy was triggered manually.
 
 ## Dependencies
 
