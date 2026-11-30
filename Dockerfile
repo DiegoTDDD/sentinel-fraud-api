@@ -14,4 +14,5 @@ RUN sentinel train --n-customers 2000 --days 45 --seed 42 --out /app/artifacts/m
 
 ENV SENTINEL_MODEL_PATH=/app/artifacts/model.joblib
 EXPOSE 8000
-CMD ["uvicorn", "sentinel.api:get_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]
+# Hosting platforms (e.g. Render) set PORT; default to 8000 locally.
+CMD ["sh", "-c", "exec uvicorn sentinel.api:get_app --factory --host 0.0.0.0 --port ${PORT:-8000}"]

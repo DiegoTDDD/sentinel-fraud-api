@@ -41,6 +41,17 @@ def create_tenant(session: Session, name: str,
     return tenant, key
 
 
+def ensure_tenant(session: Session, name: str, key: str) -> Tenant:
+    """Return the tenant that owns ``key``, creating it if needed (idempotent)."""
+    tenant = tenant_by_key(session, key)
+    if tenant is None:
+        tenant = Tenant(name=name, api_key_hash=hash_api_key(key),
+                        alert_threshold=get_settings().default_threshold)
+        session.add(tenant)
+        session.commit()
+    return tenant
+
+
 def tenant_by_key(session: Session, key: str) -> Tenant | None:
     return session.scalar(select(Tenant).where(Tenant.api_key_hash == hash_api_key(key)))
 

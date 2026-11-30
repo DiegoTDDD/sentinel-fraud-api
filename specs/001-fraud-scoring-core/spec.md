@@ -2,7 +2,7 @@
 
 **Feature Branch**: `001-fraud-scoring-core`
 **Created**: 2026-11-30
-**Status**: Implemented
+**Status**: Implementing public demo (FR-014, FR-015)
 **Input**: User description: "Multi-tenant fraud scoring core for Sentinel: ingest transactions, score them for fraud risk with an explainable model, create alerts above a tenant threshold, and let analysts review and decide alerts through an API."
 
 ## User Scenarios & Testing *(mandatory)*
@@ -85,6 +85,8 @@ Tenants never see each other's transactions or alerts.
 - **FR-011**: System MUST train the model from generated data with a fixed seed and store the model with version and evaluation metrics.
 - **FR-012**: System MUST expose a health endpoint and the active model version.
 - **FR-013**: System MUST provide a bulk scoring endpoint accepting up to 500 transactions per request.
+- **FR-014**: When `SENTINEL_DEMO_API_KEY` is set, System MUST ensure a demo tenant with that key exists at startup, without creating duplicates on restart.
+- **FR-015**: System MUST listen on the port given by the hosting platform (`PORT`) and redirect `/` to the interactive API docs.
 
 ### Key Entities
 
@@ -111,6 +113,7 @@ Tenants never see each other's transactions or alerts.
 - Q: Which currencies? → A: BRL, USD, EUR, GBP, ARS, MXN.
 - Q: Where do explanations come from? → A: Per-transaction feature contributions from the model combined with human-readable rule hits; LLM explanations come in feature 002.
 - Q: Real data? → A: No. Synthetic data only; no personal data is processed.
+- Q: How will reviewers try it without installing anything? → A: A public demo on a free hosting tier (Render) with a published demo API key. Storage there is ephemeral SQLite: the demo resets on redeploy or idle restart, which is acceptable because all data is synthetic.
 
 ## Assumptions
 

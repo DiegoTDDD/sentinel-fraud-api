@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
+from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
 from sentinel import __version__, services
@@ -43,6 +44,9 @@ def create_app(database_url: str | None = None, bundle=None) -> FastAPI:
     async def lifespan(app: FastAPI):
         Base.metadata.create_all(engine)
         app.state.scorer = bundle or load_bundle(settings.model_path)
+        if settings.demo_api_key:
+            with app.state.session_factory() as session:
+                services.ensure_tenant(session, "Demo", settings.demo_api_key)
         yield
         engine.dispose()
 
@@ -78,6 +82,10 @@ NOT_FOUND = HTTPException(status.HTTP_404_NOT_FOUND, "Not found")
 
 
 def _register_routes(app: FastAPI) -> None:
+    @app.get("/", include_in_schema=False)
+    def root() -> RedirectResponse:
+        return RedirectResponse("/docs")
+
     @app.get("/health", tags=["ops"])
     def health(request: Request) -> dict:
         return {"status": "ok", "model_version": request.app.state.scorer.version}

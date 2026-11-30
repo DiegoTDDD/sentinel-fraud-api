@@ -27,6 +27,7 @@ class Settings:
     database_url: str
     model_path: str
     default_threshold: float
+    demo_api_key: str | None = None
 
 
 def get_settings() -> Settings:
@@ -34,4 +35,5 @@ def get_settings() -> Settings:
         database_url=os.getenv("SENTINEL_DATABASE_URL", "sqlite:///./sentinel.db"),
         model_path=os.getenv("SENTINEL_MODEL_PATH", "artifacts/model.joblib"),
         default_threshold=float(os.getenv("SENTINEL_DEFAULT_THRESHOLD", "0.7")),
+        demo_api_key=os.getenv("SENTINEL_DEMO_API_KEY") or None,
     )

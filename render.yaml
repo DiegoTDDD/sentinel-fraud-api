@@ -1,0 +1,15 @@
+# Render blueprint: free public demo of the Sentinel API.
+# Storage is ephemeral SQLite; the demo resets on redeploy or idle restart.
+services:
+  - type: web
+    name: sentinel-fraud-api
+    runtime: docker
+    plan: free
+    region: virginia
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: SENTINEL_DATABASE_URL
+        value: sqlite:////tmp/sentinel.db
+      - key: SENTINEL_DEMO_API_KEY
+        value: demo-sentinel-2026

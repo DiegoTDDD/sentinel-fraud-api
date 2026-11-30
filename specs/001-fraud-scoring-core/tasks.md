@@ -55,6 +55,13 @@
 - [x] T025 [P] README (EN + PT) with quickstart, architecture and model card
 - [x] T026 Latency check for SC-002 (p50 6.5 ms, p95 8.7 ms, p99 11.2 ms over 300 requests)
 
+## Phase 8: Public demo
+
+- [x] T027 Write `tests/test_demo.py` (demo tenant created from env, idempotent on restart, `/` redirects to docs)
+- [x] T028 Implement demo tenant bootstrap and root redirect until T027 passes
+- [x] T029 [P] Honour `PORT` in the Docker image; add `render.yaml` blueprint
+- [ ] T030 Deploy to Render and verify the public URL end to end; publish the demo key in the README
+
 ## Dependencies & Execution Order
 
 Setup → Foundational → US1 → US2 → US3; US4 tests run after US3 but isolation is enforced from T006 onward. Polish last.
