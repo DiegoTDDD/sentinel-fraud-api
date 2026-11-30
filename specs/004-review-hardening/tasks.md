@@ -8,4 +8,4 @@
 - [x] T406 F6/F7 fix: database health check; prompt attribute escaping (FR-408, FR-409)
 - [x] T407 F8: CLI tests (FR-410)
 - [x] T408 README: known limitations section, honest scope
-- [ ] T409 Re-verify locally (Docker) and on the public demo
+- [x] T409 Re-verify locally (Docker) and on the public demo: health 503 with Postgres stopped and ok after restart; dashboard error message with the API stopped; on the public demo the threshold change and policy upload return 403 (threshold stays 0.70), a second seed returns 429, 22:00-03:00 is stored as 01:00 UTC without a night reason and 02:30-03:00 carries the night reason.
