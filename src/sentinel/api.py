@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from sentinel import __version__, services
 from sentinel.config import get_settings
 from sentinel.db import Base, make_engine, make_session_factory
+from sentinel.llm import build_narrator
 from sentinel.ml import load_bundle
 from sentinel.models import Tenant
 from sentinel.schemas import (
@@ -22,6 +23,11 @@ from sentinel.schemas import (
     BulkIn,
     BulkOut,
     DecisionIn,
+    InvestigationOut,
+    PolicyDocumentOut,
+    PolicyIn,
+    PolicySearchHit,
+    PolicySearchOut,
     ScoreOut,
     TenantSettings,
     TransactionIn,
@@ -35,8 +41,8 @@ scoped to the tenant that owns the `X-API-Key`.
 """
 
 
-def create_app(database_url: str | None = None, bundle=None) -> FastAPI:
-    """Build the API. ``bundle`` overrides the model loaded from disk (used in tests)."""
+def create_app(database_url: str | None = None, bundle=None, narrator=None) -> FastAPI:
+    """Build the API. ``bundle`` and ``narrator`` override the defaults (used in tests)."""
     settings = get_settings()
     engine = make_engine(database_url or settings.database_url)
 
@@ -53,6 +59,7 @@ def create_app(database_url: str | None = None, bundle=None) -> FastAPI:
     app = FastAPI(title="Sentinel API", version=__version__, description=DESCRIPTION,
                   lifespan=lifespan)
     app.state.session_factory = make_session_factory(engine)
+    app.state.narrator = narrator or build_narrator(settings)
     _register_routes(app)
     return app
 
@@ -140,6 +147,59 @@ def _register_routes(app: FastAPI) -> None:
             return services.decide_alert(session, alert, body.decision, body.note)
         except services.AlreadyDecided:
             raise HTTPException(status.HTTP_409_CONFLICT, "Alert already decided") from None
+
+    @app.post("/v1/alerts/{alert_id}/investigate", response_model=InvestigationOut,
+              tags=["investigations"])
+    def investigate(alert_id: int, request: Request, session: SessionDep, tenant: TenantDep):
+        alert = services.get_alert(session, tenant, alert_id)
+        if alert is None:
+            raise NOT_FOUND
+        return services.investigate_alert(session, tenant, alert, request.app.state.narrator)
+
+    @app.get("/v1/alerts/{alert_id}/investigation", response_model=InvestigationOut,
+             tags=["investigations"])
+    def get_investigation(alert_id: int, session: SessionDep, tenant: TenantDep):
+        record = services.get_investigation(session, tenant, alert_id)
+        if record is None:
+            raise NOT_FOUND
+        return record
+
+    @app.get("/v1/policies", response_model=list[PolicyDocumentOut], tags=["policies"])
+    def list_policies(session: SessionDep, tenant: TenantDep) -> list[PolicyDocumentOut]:
+        default = PolicyDocumentOut(id=None, title="Sentinel default card fraud policy pack",
+                                    source="default", sections=len(services.DEFAULT_PACK),
+                                    created_at=None)
+        own = [PolicyDocumentOut(id=d.id, title=d.title, source="tenant",
+                                 sections=len(d.sections), created_at=d.created_at)
+               for d in services.list_policies(session, tenant)]
+        return [default, *own]
+
+    @app.post("/v1/policies", response_model=PolicyDocumentOut, status_code=201,
+              tags=["policies"])
+    def add_policy(body: PolicyIn, session: SessionDep, tenant: TenantDep) -> PolicyDocumentOut:
+        try:
+            doc = services.add_policy(session, tenant, body.title, body.content)
+        except services.NoSections as exc:
+            raise HTTPException(422, str(exc)) from None
+        return PolicyDocumentOut(id=doc.id, title=doc.title, source="tenant",
+                                 sections=len(doc.sections), created_at=doc.created_at)
+
+    @app.delete("/v1/policies/{doc_id}", status_code=204, tags=["policies"])
+    def delete_policy(doc_id: int, session: SessionDep, tenant: TenantDep) -> Response:
+        if not services.delete_policy(session, tenant, doc_id):
+            raise NOT_FOUND
+        return Response(status_code=204)
+
+    @app.get("/v1/policies/search", response_model=PolicySearchOut, tags=["policies"])
+    def search_policies(session: SessionDep, tenant: TenantDep,
+                        q: Annotated[str, Query(min_length=1, max_length=500)],
+                        limit: Annotated[int, Query(ge=1, le=20)] = 5) -> PolicySearchOut:
+        hits = services.search_policies(session, tenant, q, limit)
+        return PolicySearchOut(query=q, results=[
+            PolicySearchHit(section_id=s.section_id, title=s.title,
+                            excerpt=s.text[:280], score=score,
+                            source="default" if s.document_id is None else "tenant",
+                            document_id=s.document_id) for s, score in hits])
 
     @app.get("/v1/tenant/settings", response_model=TenantSettings, tags=["tenant"])
     def read_settings(tenant: TenantDep) -> TenantSettings:

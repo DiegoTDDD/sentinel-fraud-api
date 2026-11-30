@@ -129,3 +129,59 @@ class DecisionIn(BaseModel):
 
 class TenantSettings(BaseModel):
     alert_threshold: float = Field(gt=0, le=1)
+
+
+class CitationOut(BaseModel):
+    section_id: str
+    title: str
+    excerpt: str
+    score: float
+
+
+class InvestigationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    alert_id: int
+    typologies: list[str]
+    recommended_action: Literal["block_card", "hold_and_verify", "manual_review", "release"]
+    priority: Literal["P1", "P2", "P3"]
+    evidence: list[str]
+    citations: list[CitationOut]
+    narrative: str
+    narrator: str
+    created_at: datetime
+
+
+class PolicyIn(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    content: str = Field(min_length=1, max_length=200_000)
+
+
+class PolicySectionOut(BaseModel):
+    section_id: str
+    title: str
+    text: str
+    source: Literal["default", "tenant"]
+    document_id: int | None
+
+
+class PolicyDocumentOut(BaseModel):
+    id: int | None
+    title: str
+    source: Literal["default", "tenant"]
+    sections: int
+    created_at: datetime | None
+
+
+class PolicySearchHit(BaseModel):
+    section_id: str
+    title: str
+    excerpt: str
+    score: float
+    source: Literal["default", "tenant"]
+    document_id: int | None
+
+
+class PolicySearchOut(BaseModel):
+    query: str
+    results: list[PolicySearchHit]

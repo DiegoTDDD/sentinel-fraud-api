@@ -15,7 +15,7 @@ Runs on Render's free tier: the first request after a quiet period can take abou
 
 Sentinel is a SaaS backend for fraud teams. Client companies (tenants) send card transactions; Sentinel computes behavioural features from that customer's own history, scores the risk with a gradient-boosted model, explains the score with per-transaction SHAP contributions, and opens alerts for analysts above a threshold each tenant controls. Analysts review alerts and record decisions through the same API.
 
-This repository is the first feature (`001-fraud-scoring-core`). Next on the roadmap: RAG over compliance policies with an investigator agent (002) and the analyst dashboard (003).
+Features shipped: **001** fraud scoring core and **002** policy retrieval with an alert investigator. Next on the roadmap: the analyst dashboard (003).
 
 ## Highlights
 
@@ -27,7 +27,9 @@ This repository is the first feature (`001-fraud-scoring-core`). Next on the roa
 | **Honest evaluation** | Time-based 80/20 split, plus a deliberately hard "stealth" fraud pattern so metrics are not inflated. |
 | **Reproducible** | Seeded data generator; model version hashes training parameters and a data fingerprint. |
 | **Fast** | p95 of 8.7 ms per scoring request on a laptop (target: 150 ms). |
-| **Tested** | 38 tests, written before the code (Spec Kit + TDD), including a model-quality floor that fails CI. |
+| **Investigator** | One call turns an alert into a dossier: matched fraud typologies, evidence, recommended action, priority and the policy sections behind them (BM25 retrieval over a default pack plus each tenant's own policies). |
+| **Grounded AI** | An optional LLM (local Ollama or any OpenAI-compatible API) writes the summary; it never picks the action, and sentences citing unretrieved sections or contradicting the action are removed. Without a model, a template writes it. |
+| **Tested** | 92 tests, written before the code (Spec Kit + TDD), including a model-quality floor, retrieval and investigation evaluation sets, and LLM guardrails. |
 
 ## Architecture
 
@@ -41,7 +43,13 @@ flowchart LR
     Feat --> Model[LightGBM + SHAP]
     Model --> Svc
     Svc -->|score >= threshold| Alert[Alert queue]
-    Analyst[Analyst] -->|list / decide| API
+    Analyst[Analyst] -->|list / investigate / decide| API
+    API --> Inv[Investigator]
+    Inv -->|evidence, same tenant| DB
+    Inv --> Rules[Typology rules<br/>action + priority]
+    Inv --> BM25[BM25 over policy sections<br/>default pack + tenant docs]
+    Inv -.optional.-> LLM[LLM narrator<br/>Ollama / OpenAI-compatible]
+    LLM -.-> Guard[Guardrails<br/>citation + action checks]
 ```
 
 ## Model card
@@ -113,13 +121,57 @@ docker compose up --build
 | GET | `/v1/alerts` | List alerts, highest risk first (`status`, `limit`, `offset`) |
 | GET | `/v1/alerts/{id}` | Alert with its transaction and reasons |
 | POST | `/v1/alerts/{id}/decision` | `confirmed_fraud` or `legitimate`, with a note |
+| POST | `/v1/alerts/{id}/investigate` | Build (or refresh) the investigation dossier |
+| GET | `/v1/alerts/{id}/investigation` | Latest dossier for an alert |
+| GET | `/v1/policies/search?q=` | Ranked policy sections |
+| GET / POST | `/v1/policies` | List policies; upload a Markdown policy (tenant-only) |
+| DELETE | `/v1/policies/{id}` | Delete a tenant policy |
 | GET / PATCH | `/v1/tenant/settings` | Read or change the alert threshold |
 
 Full contract: [`specs/001-fraud-scoring-core/contracts/api.md`](specs/001-fraud-scoring-core/contracts/api.md). Interactive docs at `/docs`.
 
+## Investigator
+
+`POST /v1/alerts/{id}/investigate` collects the evidence for the alert (the transaction, the customer's last 24 hours and 30 days, previous confirmed frauds, all within the tenant), detects typologies with tested rules (card testing, account takeover, high-risk spree, cross-border new category, night e-commerce), maps them to an action (`block_card`, `hold_and_verify`, `manual_review`, `release`) and a priority, and retrieves the policy sections that apply.
+
+Example from a live run with local Ollama (`llama3.2:3b`, 8 s):
+
+```json
+{
+  "typologies": ["account_takeover"],
+  "recommended_action": "block_card",
+  "priority": "P2",
+  "evidence": ["Risk score 0.897 against an alert threshold of 0.70",
+               "Amount is 24.7x the customer's 30-day average",
+               "Country NG differs from the customer's usual country BR",
+               "First purchase in the jewelry category"],
+  "citations": [{"section_id": "CARD-3.2", "title": "Account takeover and stolen card use"},
+                {"section_id": "ESC-4.1", "title": "Priority and response times"}],
+  "narrative": "... [CARD-3.2] indicates that account takeover occurs when a fraudster uses a customer's card ... Recommended action: block the card and contact the customer. Priority P2.",
+  "narrator": "llm:llama3.2:3b"
+}
+```
+
+**Guardrails (Constitution VI):** the action and priority come from deterministic code; the model only writes text. Sentences citing a section that was not retrieved, or suggesting another action, are dropped, and the official action line is always appended. Policy text is passed to the model as quoted data, so instructions hidden in an uploaded policy cannot change the decision. If the model errors, times out or returns ungrounded text, the template narrator is used and the fallback is recorded in `narrator`.
+
+**Found while testing with a real model:** the first live run suggested "hold and verify" on a block case even though every citation was valid. That led to the action-consistency check and its regression test. Small local models can also cite a valid but less relevant section (e.g. the priority policy for the blocking step); the dossier's `citations` list remains the reference.
+
+**Evaluation:** retrieval finds the expected section in the top 3 for 11 of 11 evaluation queries; the investigator picks the correct action for 6 of 6 scenarios (one per typology plus no-match). Investigation without a model: p50 4.8 ms, p95 8.2 ms.
+
+**Use a model (optional):**
+
+```bash
+# local Ollama
+SENTINEL_LLM_BASE_URL=http://localhost:11434/v1 SENTINEL_LLM_MODEL=llama3.2:3b make run
+# docker compose (Ollama on the host)
+SENTINEL_LLM_BASE_URL=http://host.docker.internal:11434/v1 docker compose up --build
+```
+
+The public demo runs without a model (template narrator).
+
 ## How it was built
 
-Spec-driven with [GitHub Spec Kit](https://github.com/github/spec-kit): [constitution](.specify/memory/constitution.md) → [spec](specs/001-fraud-scoring-core/spec.md) (with clarifications) → [plan](specs/001-fraud-scoring-core/plan.md) → [tasks](specs/001-fraud-scoring-core/tasks.md) → implementation. Tests were written before each module.
+Spec-driven with [GitHub Spec Kit](https://github.com/github/spec-kit): [constitution](.specify/memory/constitution.md) → spec (with clarifications) → plan → tasks → implementation, for each feature: [001 scoring core](specs/001-fraud-scoring-core/spec.md) and [002 investigator](specs/002-investigator-agent/spec.md). Tests were written before each module.
 
 ## Project layout
 
@@ -130,10 +182,15 @@ src/sentinel/
   features.py    behavioural features shared by training and serving
   ml.py          training, evaluation, SHAP explanations, persistence
   synthetic.py   seeded generator with labelled fraud patterns
+  investigator.py  evidence, typologies, action/priority, citations, template narrator
+  retrieval.py   policy section splitting and BM25 search
+  llm.py         OpenAI-compatible client, LLM narrator and guardrails
+  policies/      default policy pack (illustrative)
   models.py      SQLAlchemy entities
   schemas.py     request/response contracts
   cli.py         generate | train | create-tenant
-tests/           38 tests: features, data, model quality, API, alerts, isolation
+tests/           92 tests: features, data, model quality, API, alerts, isolation,
+                 retrieval, investigator, guardrails (+1 live LLM test, opt-in)
 ```
 
 ---
@@ -146,10 +203,12 @@ tests/           38 tests: features, data, model quality, API, alerts, isolation
 
 O Sentinel é o backend de um SaaS para times de prevenção a fraude. Empresas clientes enviam transações; o Sentinel calcula sinais de comportamento a partir do histórico daquele cliente, gera um score de risco com um modelo de gradient boosting, explica o score com valores SHAP por transação e abre alertas para analistas quando o score passa do limite que cada empresa define. Os analistas revisam e registram a decisão pela própria API.
 
-**Destaques:** explicação das 3 principais razões de cada score; isolamento total entre empresas, com testes próprios; o mesmo código de features no treino e em produção; avaliação com divisão temporal e um padrão de fraude difícil de propósito, para não inflar as métricas; versão do modelo atrelada aos parâmetros e à impressão digital dos dados; p95 de 8,7 ms por requisição; 38 testes escritos antes do código.
+**Investigador (entrega 002):** para cada alerta, monta um dossiê com os padrões de fraude encontrados, as evidências, a ação recomendada, a prioridade e as seções de política que se aplicam (busca BM25 no pacote padrão e nas políticas próprias de cada empresa). Um modelo de linguagem opcional (Ollama local ou API compatível com OpenAI) escreve o resumo, mas nunca decide a ação; frases que citam seções não recuperadas ou que contradizem a ação são removidas. Testado ao vivo com `llama3.2:3b`: o teste revelou uma frase que sugeria outra ação, o que levou à checagem de coerência.
+
+**Destaques:** explicação das 3 principais razões de cada score; isolamento total entre empresas, com testes próprios; o mesmo código de features no treino e em produção; avaliação com divisão temporal e um padrão de fraude difícil de propósito, para não inflar as métricas; versão do modelo atrelada aos parâmetros e à impressão digital dos dados; p95 de 8,7 ms por requisição; 92 testes escritos antes do código.
 
 **Métricas do modelo de referência** (holdout temporal com 25 mil transações): ROC-AUC 0,994, PR-AUC 0,904, recall de 89,6% com 1% de falso positivo. Os dados são sintéticos: os números mostram que o pipeline funciona de ponta a ponta, não o desempenho numa carteira real.
 
 **Como rodar:** `pip install -e ".[dev]"`, depois `sentinel train`, `sentinel create-tenant "Acme Bank"` e `make run`. A documentação interativa fica em `http://localhost:8000/docs`.
 
-**Próximas entregas:** RAG sobre políticas de compliance com agente investigador (002) e painel do analista (003).
+**Próxima entrega:** painel do analista (003).

@@ -16,6 +16,13 @@ services:
     build: .
     environment:
       SENTINEL_DATABASE_URL: postgresql+psycopg://sentinel:sentinel@db:5432/sentinel
+      SENTINEL_DEMO_API_KEY: ${SENTINEL_DEMO_API_KEY:-}
+      # Optional LLM narrator, e.g. local Ollama: http://host.docker.internal:11434/v1
+      SENTINEL_LLM_BASE_URL: ${SENTINEL_LLM_BASE_URL:-}
+      SENTINEL_LLM_MODEL: ${SENTINEL_LLM_MODEL:-llama3.2:3b}
+      SENTINEL_LLM_API_KEY: ${SENTINEL_LLM_API_KEY:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "8000:8000"
     depends_on:

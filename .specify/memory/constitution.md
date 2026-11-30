@@ -19,6 +19,9 @@ Every alert carries the reasons that produced it (top contributing features and 
 ### V. Reproducible Data and Models
 Synthetic data is generated from a seeded, versioned generator. Model training is deterministic for a given seed, and each trained model records its version, training data parameters and evaluation metrics.
 
+### VI. Grounded, Optional AI
+Language models explain; they never decide. Recommendations come from deterministic, tested policy logic. Generated text may cite only policy sections that were actually retrieved for that case; anything else is removed before it is stored. Every AI feature works without a model (deterministic fallback), so the product never depends on a paid or unavailable LLM.
+
 ## Engineering Standards
 
 - Python 3.11+, typed code, `ruff` for lint, `pytest` for tests.
@@ -37,4 +40,6 @@ Synthetic data is generated from a seeded, versioned generator. Model training i
 
 This constitution overrides other practices in the repository. Amendments are recorded here with a version bump and a dated note explaining the change.
 
-**Version**: 1.0.0 | **Ratified**: 2026-11-30 | **Last Amended**: 2026-11-30
+**Version**: 1.1.0 | **Ratified**: 2026-11-30 | **Last Amended**: 2026-11-30
+
+- 1.1.0 (2026-11-30): added Principle VI for feature 002 (policy retrieval and investigator).

@@ -6,6 +6,9 @@ Every function that reads data takes the tenant explicitly and filters by it.
 from __future__ import annotations
 
 import math
+from collections import Counter
+from dataclasses import asdict
+from datetime import timedelta
 from typing import Protocol
 
 from sqlalchemy import func, select
@@ -14,8 +17,18 @@ from sqlalchemy.orm import Session
 
 from sentinel.config import MEDIUM_RISK_FLOOR, get_settings
 from sentinel.features import HISTORY_WINDOW, compute_features
+from sentinel.investigator import Evidence, Narrator, analyze
 from sentinel.ml import Prediction
-from sentinel.models import Alert, Tenant, Transaction, utcnow
+from sentinel.models import (
+    Alert,
+    Investigation,
+    PolicyDocument,
+    PolicySection,
+    Tenant,
+    Transaction,
+    utcnow,
+)
+from sentinel.retrieval import BM25Index, Section, load_default_pack, split_sections
 from sentinel.schemas import ScoreOut, TransactionIn
 from sentinel.security import generate_api_key, hash_api_key
 
@@ -28,6 +41,9 @@ class Scorer(Protocol):
 
 class AlreadyDecided(Exception):
     pass
+
+
+DEFAULT_PACK = load_default_pack()
 
 
 def create_tenant(session: Session, name: str,
@@ -151,3 +167,111 @@ def update_threshold(session: Session, tenant: Tenant, threshold: float) -> Tena
     session.commit()
     return tenant
 
+
+
+# ------------------------------------------------------------ investigations
+
+def _tx_dict(t: Transaction) -> dict:
+    return {"amount": t.amount, "currency": t.currency, "merchant_category": t.merchant_category,
+            "channel": t.channel, "country": t.country, "timestamp": t.timestamp}
+
+
+def gather_evidence(session: Session, tenant: Tenant, alert: Alert) -> Evidence:
+    tx = alert.transaction
+    customer_txs = session.scalars(
+        select(Transaction).where(
+            Transaction.tenant_id == tenant.id,
+            Transaction.customer_id == tx.customer_id,
+            Transaction.timestamp >= tx.timestamp - HISTORY_WINDOW,
+            Transaction.timestamp < tx.timestamp,
+        ).order_by(Transaction.timestamp)
+    ).all()
+    day_start = tx.timestamp - timedelta(hours=24)
+    recent = [_tx_dict(t) for t in customer_txs if t.timestamp >= day_start]
+    countries = Counter(t.country for t in customer_txs)
+    prior = session.scalar(
+        select(func.count()).select_from(Alert).join(Transaction).where(
+            Alert.tenant_id == tenant.id, Alert.id != alert.id,
+            Alert.decision == "confirmed_fraud", Transaction.customer_id == tx.customer_id)
+    )
+    features = {k: (float("nan") if v is None else v) for k, v in tx.features.items()}
+    return Evidence(alert_id=alert.id, score=tx.risk_score, threshold=tenant.alert_threshold,
+                    tx=_tx_dict(tx), features=features, reasons=list(tx.reasons),
+                    recent_24h=recent,
+                    usual_country=countries.most_common(1)[0][0] if countries else None,
+                    prior_confirmed_fraud=int(prior or 0))
+
+
+def tenant_sections(session: Session, tenant: Tenant) -> list[Section]:
+    own = session.scalars(select(PolicySection).where(PolicySection.tenant_id == tenant.id)
+                          .order_by(PolicySection.id)).all()
+    return [*DEFAULT_PACK, *(Section(s.section_id, s.title, s.text, s.document_id) for s in own)]
+
+
+def investigate_alert(session: Session, tenant: Tenant, alert: Alert,
+                      narrator: Narrator) -> Investigation:
+    dossier = analyze(gather_evidence(session, tenant, alert), tenant_sections(session, tenant),
+                      narrator)
+    record = session.scalar(select(Investigation).where(Investigation.alert_id == alert.id))
+    if record is None:
+        record = Investigation(tenant_id=tenant.id, alert_id=alert.id)
+        session.add(record)
+    record.typologies = dossier.typologies
+    record.recommended_action = dossier.recommended_action
+    record.priority = dossier.priority
+    record.evidence = dossier.evidence
+    record.citations = [asdict(c) for c in dossier.citations]
+    record.narrative = dossier.narrative
+    record.narrator = dossier.narrator
+    record.created_at = utcnow()
+    session.commit()
+    return record
+
+
+def get_investigation(session: Session, tenant: Tenant, alert_id: int) -> Investigation | None:
+    return session.scalar(select(Investigation).where(Investigation.alert_id == alert_id,
+                                                      Investigation.tenant_id == tenant.id))
+
+
+# ------------------------------------------------------------------ policies
+
+class NoSections(ValueError):
+    pass
+
+
+def add_policy(session: Session, tenant: Tenant, title: str, content: str) -> PolicyDocument:
+    doc = PolicyDocument(tenant_id=tenant.id, title=title, content=content)
+    session.add(doc)
+    session.flush()
+    sections = split_sections(content, fallback_prefix=f"DOC{doc.id}", document_id=doc.id)
+    if not sections:
+        session.rollback()
+        raise NoSections("content must contain at least one '## ' heading")
+    taken = {s.section_id for s in tenant_sections(session, tenant)}
+    for s in sections:
+        sid = s.section_id if s.section_id not in taken else f"DOC{doc.id}-{s.section_id}"
+        taken.add(sid)
+        doc.sections.append(PolicySection(tenant_id=tenant.id, section_id=sid, title=s.title,
+                                          text=s.text))
+    session.commit()
+    return doc
+
+
+def list_policies(session: Session, tenant: Tenant) -> list[PolicyDocument]:
+    return list(session.scalars(select(PolicyDocument).where(PolicyDocument.tenant_id == tenant.id)
+                                .order_by(PolicyDocument.id)).all())
+
+
+def delete_policy(session: Session, tenant: Tenant, doc_id: int) -> bool:
+    doc = session.scalar(select(PolicyDocument).where(PolicyDocument.id == doc_id,
+                                                      PolicyDocument.tenant_id == tenant.id))
+    if doc is None:
+        return False
+    session.delete(doc)
+    session.commit()
+    return True
+
+
+def search_policies(session: Session, tenant: Tenant, query: str,
+                    limit: int) -> list[tuple[Section, float]]:
+    return BM25Index(tenant_sections(session, tenant)).search(query, k=limit)

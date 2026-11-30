@@ -28,6 +28,10 @@ class Settings:
     model_path: str
     default_threshold: float
     demo_api_key: str | None = None
+    llm_base_url: str | None = None
+    llm_model: str = "llama3.2:3b"
+    llm_api_key: str | None = None
+    llm_timeout: float = 120.0
 
 
 def get_settings() -> Settings:
@@ -36,4 +40,8 @@ def get_settings() -> Settings:
         model_path=os.getenv("SENTINEL_MODEL_PATH", "artifacts/model.joblib"),
         default_threshold=float(os.getenv("SENTINEL_DEFAULT_THRESHOLD", "0.7")),
         demo_api_key=os.getenv("SENTINEL_DEMO_API_KEY") or None,
+        llm_base_url=os.getenv("SENTINEL_LLM_BASE_URL") or None,
+        llm_model=os.getenv("SENTINEL_LLM_MODEL", "llama3.2:3b"),
+        llm_api_key=os.getenv("SENTINEL_LLM_API_KEY") or None,
+        llm_timeout=float(os.getenv("SENTINEL_LLM_TIMEOUT", "120")),
     )
