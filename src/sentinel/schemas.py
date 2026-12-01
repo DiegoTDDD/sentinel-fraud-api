@@ -125,6 +125,7 @@ class AlertOut(BaseModel):
     note: str | None
     created_at: datetime
     decided_at: datetime | None
+    decided_by: str | None = None
 
 
 class AlertDetailOut(AlertOut):
@@ -221,3 +222,51 @@ class StatsOut(BaseModel):
     mean_score: float | None
     threshold: float
     score_histogram: list[int]
+
+
+class AnalystIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    name: str = Field(min_length=1, max_length=80)
+    role: Literal["analyst", "admin"] = "analyst"
+
+
+class AnalystOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    role: str
+    active: bool
+    created_at: datetime
+
+
+class AnalystCreated(AnalystOut):
+    api_key: str
+
+
+class MeOut(BaseModel):
+    actor: str
+    role: str
+    tenant: str
+    demo: bool
+
+
+class AuditEventOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    actor: str
+    role: str
+    action: str
+    target_type: str | None
+    target_id: int | None
+    details: dict
+    created_at: datetime
+
+
+class AuditPage(BaseModel):
+    items: list[AuditEventOut]
+    total: int
+    limit: int
+    offset: int

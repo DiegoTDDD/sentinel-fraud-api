@@ -8,7 +8,8 @@ import sys
 from pathlib import Path
 
 from sentinel.config import get_settings
-from sentinel.db import Base, make_engine, make_session_factory
+from sentinel.db import make_engine, make_session_factory
+from sentinel.migrate import run_migrations
 
 
 def _generate(args: argparse.Namespace) -> None:
@@ -35,7 +36,7 @@ def _create_tenant(args: argparse.Namespace) -> None:
     from sentinel.services import create_tenant
 
     engine = make_engine(get_settings().database_url)
-    Base.metadata.create_all(engine)
+    run_migrations(engine)
     with make_session_factory(engine)() as session:
         tenant, key = create_tenant(session, args.name, args.threshold)
     print(f"Tenant {tenant.id} ({tenant.name}) created.")

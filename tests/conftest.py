@@ -10,6 +10,7 @@ def trained_bundle():
 
 
 import math  # noqa: E402
+import os  # noqa: E402
 
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -28,9 +29,26 @@ class StubBundle:
                            reasons=["Stub reason"]) for r in rows]
 
 
+TEST_DATABASE_URL = os.getenv("SENTINEL_TEST_DATABASE_URL", "sqlite://")
+
+
+def fresh_db_url() -> str:
+    """A clean database for one app: in-memory SQLite, or a wiped PostgreSQL schema in CI."""
+    if TEST_DATABASE_URL.startswith("sqlite"):
+        return TEST_DATABASE_URL
+    from sqlalchemy import create_engine, text
+
+    engine = create_engine(TEST_DATABASE_URL)
+    with engine.begin() as conn:
+        conn.execute(text("DROP SCHEMA public CASCADE"))
+        conn.execute(text("CREATE SCHEMA public"))
+    engine.dispose()
+    return TEST_DATABASE_URL
+
+
 @pytest.fixture
 def app():
-    return create_app(database_url="sqlite://", bundle=StubBundle())
+    return create_app(database_url=fresh_db_url(), bundle=StubBundle())
 
 
 @pytest.fixture

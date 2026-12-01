@@ -195,6 +195,14 @@ input:focus-visible, textarea:focus-visible { outline-offset: 0; border-color: v
 .histogram svg { width: 100%; max-width: 40rem; height: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
 .histogram text { font: 12px var(--sans); fill: var(--muted); }
 
+/* ---------- activity ---------- */
+.activity { margin-top: 2.5rem; max-width: 46rem; }
+.activity .fine { margin: 0.25rem 0 0.75rem; }
+.activity-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.activity-list li { display: grid; grid-template-columns: 9.5rem 1fr; gap: 0.75rem; padding: 0.55rem 0; border-bottom: 1px solid var(--line); }
+.activity-list time { color: var(--muted); font-size: var(--step--1); }
+.activity-list .actor { font-weight: 600; }
+
 /* ---------- small screens ---------- */
 @media (max-width: 760px) {
   .bar { gap: 0.75rem; padding: 0 0.75rem; font-size: var(--step--1); }

@@ -1,4 +1,4 @@
-from conftest import StubBundle, make_tx
+from conftest import StubBundle, fresh_db_url, make_tx
 from fastapi.testclient import TestClient
 
 from sentinel import services
@@ -59,10 +59,10 @@ def test_seed_requires_key(client):
 
 def test_demo_info(monkeypatch):
     monkeypatch.delenv("SENTINEL_DEMO_API_KEY", raising=False)
-    with TestClient(create_app(database_url="sqlite://", bundle=StubBundle())) as c:
+    with TestClient(create_app(database_url=fresh_db_url(), bundle=StubBundle())) as c:
         assert c.get("/demo-info").status_code == 404
     monkeypatch.setenv("SENTINEL_DEMO_API_KEY", "demo-xyz")
-    with TestClient(create_app(database_url="sqlite://", bundle=StubBundle())) as c:
+    with TestClient(create_app(database_url=fresh_db_url(), bundle=StubBundle())) as c:
         assert c.get("/demo-info").json() == {"api_key": "demo-xyz"}
 
 

@@ -1,4 +1,4 @@
-from conftest import make_tx
+from conftest import fresh_db_url, make_tx
 
 
 def test_health_reports_model_version(client):
@@ -94,5 +94,5 @@ def test_service_refuses_to_start_without_model(tmp_path, monkeypatch):
 
     monkeypatch.setenv("SENTINEL_MODEL_PATH", str(tmp_path / "missing.joblib"))
     with pytest.raises(FileNotFoundError):
-        with TestClient(create_app(database_url="sqlite://")):
+        with TestClient(create_app(database_url=fresh_db_url())):
             pass

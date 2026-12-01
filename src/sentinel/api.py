@@ -19,18 +19,24 @@ from sqlalchemy.orm import Session
 
 from sentinel import __version__, services
 from sentinel.config import get_settings
-from sentinel.db import Base, make_engine, make_session_factory
+from sentinel.db import make_engine, make_session_factory
 from sentinel.llm import build_narrator
+from sentinel.migrate import run_migrations
 from sentinel.ml import load_bundle
 from sentinel.models import Tenant
 from sentinel.schemas import (
     AlertDetailOut,
     AlertOut,
     AlertPage,
+    AnalystCreated,
+    AnalystIn,
+    AnalystOut,
+    AuditPage,
     BulkIn,
     BulkOut,
     DecisionIn,
     InvestigationOut,
+    MeOut,
     PolicyDocumentOut,
     PolicyIn,
     PolicySearchHit,
@@ -59,7 +65,7 @@ def create_app(database_url: str | None = None, bundle=None, narrator=None) -> F
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        Base.metadata.create_all(engine)
+        run_migrations(engine)
         app.state.scorer = bundle or load_bundle(settings.model_path)
         if settings.demo_api_key:
             with app.state.session_factory() as session:
@@ -106,16 +112,31 @@ def get_session(request: Request) -> Iterator[Session]:
 SessionDep = Annotated[Session, Depends(get_session)]
 
 
-def get_tenant(session: SessionDep,
-               x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None) -> Tenant:
-    tenant = services.tenant_by_key(session, x_api_key) if x_api_key else None
-    if tenant is None:
+def get_principal(session: SessionDep,
+                  x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None
+                  ) -> services.Principal:
+    principal = services.principal_by_key(session, x_api_key) if x_api_key else None
+    if principal is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or missing API key",
                             headers={"WWW-Authenticate": "ApiKey"})
-    return tenant
+    return principal
+
+
+PrincipalDep = Annotated[services.Principal, Depends(get_principal)]
+
+
+def get_tenant(principal: PrincipalDep) -> Tenant:
+    return principal.tenant
+
+
+def require_admin(principal: PrincipalDep) -> services.Principal:
+    if principal.role != "admin":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "This action needs the admin role.")
+    return principal
 
 
 TenantDep = Annotated[Tenant, Depends(get_tenant)]
+AdminDep = Annotated[services.Principal, Depends(require_admin)]
 NOT_FOUND = HTTPException(status.HTTP_404_NOT_FOUND, "Not found")
 SEED_INTERVAL_SECONDS = 60
 
@@ -162,7 +183,7 @@ def _register_routes(app: FastAPI) -> None:
     @app.post("/v1/transactions/score", response_model=ScoreOut, status_code=201,
               tags=["scoring"], responses={200: {"description": "Duplicate: original result"}})
     def score(body: TransactionIn, request: Request, response: Response, session: SessionDep,
-              tenant: TenantDep) -> ScoreOut:
+              tenant: TenantDep, admin: AdminDep) -> ScoreOut:
         result, created = services.score_transaction(session, tenant, body,
                                                      request.app.state.scorer)
         if not created:
@@ -171,7 +192,7 @@ def _register_routes(app: FastAPI) -> None:
 
     @app.post("/v1/transactions/score/bulk", response_model=BulkOut, tags=["scoring"])
     def score_bulk(body: BulkIn, request: Request, session: SessionDep,
-                   tenant: TenantDep) -> BulkOut:
+                   tenant: TenantDep, admin: AdminDep) -> BulkOut:
         scorer = request.app.state.scorer
         return BulkOut(results=[services.score_transaction(session, tenant, tx, scorer)[0]
                                 for tx in body.transactions])
@@ -201,22 +222,25 @@ def _register_routes(app: FastAPI) -> None:
         return alert
 
     @app.post("/v1/alerts/{alert_id}/decision", response_model=AlertOut, tags=["alerts"])
-    def decide(alert_id: int, body: DecisionIn, session: SessionDep, tenant: TenantDep):
+    def decide(alert_id: int, body: DecisionIn, session: SessionDep, tenant: TenantDep,
+               principal: PrincipalDep):
         alert = services.get_alert(session, tenant, alert_id)
         if alert is None:
             raise NOT_FOUND
         try:
-            return services.decide_alert(session, alert, body.decision, body.note)
+            return services.decide_alert(session, alert, body.decision, body.note, by=principal)
         except services.AlreadyDecided:
             raise HTTPException(status.HTTP_409_CONFLICT, "Alert already decided") from None
 
     @app.post("/v1/alerts/{alert_id}/investigate", response_model=InvestigationOut,
               tags=["investigations"])
-    def investigate(alert_id: int, request: Request, session: SessionDep, tenant: TenantDep):
+    def investigate(alert_id: int, request: Request, session: SessionDep, tenant: TenantDep,
+                    principal: PrincipalDep):
         alert = services.get_alert(session, tenant, alert_id)
         if alert is None:
             raise NOT_FOUND
-        return services.investigate_alert(session, tenant, alert, request.app.state.narrator)
+        return services.investigate_alert(session, tenant, alert, request.app.state.narrator,
+                                          by=principal)
 
     @app.get("/v1/alerts/{alert_id}/investigation", response_model=InvestigationOut,
              tags=["investigations"])
@@ -239,10 +263,10 @@ def _register_routes(app: FastAPI) -> None:
     @app.post("/v1/policies", response_model=PolicyDocumentOut, status_code=201,
               tags=["policies"])
     def add_policy(body: PolicyIn, request: Request, session: SessionDep,
-                   tenant: TenantDep) -> PolicyDocumentOut:
+                   tenant: TenantDep, admin: AdminDep) -> PolicyDocumentOut:
         forbid_on_demo(request, tenant)
         try:
-            doc = services.add_policy(session, tenant, body.title, body.content)
+            doc = services.add_policy(session, tenant, body.title, body.content, by=admin)
         except services.NoSections as exc:
             raise HTTPException(422, str(exc)) from None
         return PolicyDocumentOut(id=doc.id, title=doc.title, source="tenant",
@@ -250,9 +274,9 @@ def _register_routes(app: FastAPI) -> None:
 
     @app.delete("/v1/policies/{doc_id}", status_code=204, tags=["policies"])
     def delete_policy(doc_id: int, request: Request, session: SessionDep,
-                      tenant: TenantDep) -> Response:
+                      tenant: TenantDep, admin: AdminDep) -> Response:
         forbid_on_demo(request, tenant)
-        if not services.delete_policy(session, tenant, doc_id):
+        if not services.delete_policy(session, tenant, doc_id, by=admin):
             raise NOT_FOUND
         return Response(status_code=204)
 
@@ -272,7 +296,7 @@ def _register_routes(app: FastAPI) -> None:
         return services.stats(session, tenant)
 
     @app.post("/v1/demo/seed", response_model=SeedOut, status_code=201, tags=["demo"])
-    def seed(request: Request, session: SessionDep, tenant: TenantDep,
+    def seed(request: Request, session: SessionDep, tenant: TenantDep, admin: AdminDep,
              body: SeedIn | None = None) -> dict:
         body = body or SeedIn()
         if not sample_data_allowed(request, tenant):
@@ -289,11 +313,42 @@ def _register_routes(app: FastAPI) -> None:
         request.app.state.last_seed[tenant.id] = now
         try:
             return services.seed_demo(session, tenant, request.app.state.scorer,
-                                      body.customers, body.days, random.randint(1, 10**6))
+                                      body.customers, body.days, random.randint(1, 10**6),
+                                      by=admin)
         except services.SeedLimitReached:
             raise HTTPException(status.HTTP_409_CONFLICT,
                                 f"Sample activity is limited to tenants with fewer than "
                                 f"{services.SEED_TX_LIMIT:,} transactions") from None
+
+    @app.get("/v1/me", response_model=MeOut, tags=["accounts"])
+    def me(request: Request, principal: PrincipalDep) -> MeOut:
+        return MeOut(actor=principal.actor, role=principal.role, tenant=principal.tenant.name,
+                     demo=is_demo(request, principal.tenant))
+
+    @app.post("/v1/analysts", response_model=AnalystCreated, status_code=201, tags=["accounts"])
+    def create_analyst(body: AnalystIn, request: Request, session: SessionDep,
+                       tenant: TenantDep, admin: AdminDep) -> AnalystCreated:
+        forbid_on_demo(request, tenant)
+        analyst, key = services.create_analyst(session, tenant, body.name, body.role, by=admin)
+        return AnalystCreated(**AnalystOut.model_validate(analyst).model_dump(), api_key=key)
+
+    @app.get("/v1/analysts", response_model=list[AnalystOut], tags=["accounts"])
+    def list_analysts(session: SessionDep, tenant: TenantDep, admin: AdminDep):
+        return services.list_analysts(session, tenant)
+
+    @app.delete("/v1/analysts/{analyst_id}", status_code=204, tags=["accounts"])
+    def deactivate_analyst(analyst_id: int, session: SessionDep, tenant: TenantDep,
+                           admin: AdminDep) -> Response:
+        if not services.deactivate_analyst(session, tenant, analyst_id, by=admin):
+            raise NOT_FOUND
+        return Response(status_code=204)
+
+    @app.get("/v1/audit", response_model=AuditPage, tags=["accounts"])
+    def list_audit(session: SessionDep, tenant: TenantDep, admin: AdminDep,
+                   limit: Annotated[int, Query(ge=1, le=200)] = 50,
+                   offset: Annotated[int, Query(ge=0)] = 0) -> AuditPage:
+        items, total = services.list_audit(session, tenant, limit, offset)
+        return AuditPage(items=items, total=total, limit=limit, offset=offset)
 
     @app.get("/v1/tenant/settings", response_model=TenantSettings, tags=["tenant"])
     def read_settings(tenant: TenantDep) -> TenantSettings:
@@ -301,9 +356,9 @@ def _register_routes(app: FastAPI) -> None:
 
     @app.patch("/v1/tenant/settings", response_model=TenantSettings, tags=["tenant"])
     def update_settings(body: TenantSettings, request: Request, session: SessionDep,
-                        tenant: TenantDep) -> TenantSettings:
+                        tenant: TenantDep, admin: AdminDep) -> TenantSettings:
         forbid_on_demo(request, tenant)
-        services.update_threshold(session, tenant, body.alert_threshold)
+        services.update_threshold(session, tenant, body.alert_threshold, by=admin)
         return TenantSettings(alert_threshold=tenant.alert_threshold)
 
 

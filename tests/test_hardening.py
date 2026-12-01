@@ -3,7 +3,7 @@
 from datetime import datetime
 
 import pytest
-from conftest import StubBundle, make_tx
+from conftest import StubBundle, fresh_db_url, make_tx
 from fastapi.testclient import TestClient
 
 from sentinel.api import create_app
@@ -59,7 +59,7 @@ def test_night_typology_follows_the_feature_not_the_utc_hour(client, tenants):
 def demo(monkeypatch):
     monkeypatch.setenv("SENTINEL_DEMO_API_KEY", DEMO)
     monkeypatch.delenv("SENTINEL_ALLOW_SAMPLE_DATA", raising=False)
-    with TestClient(create_app(database_url="sqlite://", bundle=StubBundle())) as c:
+    with TestClient(create_app(database_url=fresh_db_url(), bundle=StubBundle())) as c:
         yield c, {"X-API-Key": DEMO}
 
 

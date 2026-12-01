@@ -17,7 +17,17 @@ const TYPOLOGY_LABEL = {
   night_ecommerce: "Night-time online",
 };
 
-const state = { key: null, status: "open", offset: 0, total: 0, threshold: 0.7, selected: null };
+const state = { key: null, status: "open", offset: 0, total: 0, threshold: 0.7, selected: null, role: null };
+const AUDIT_LABEL = {
+  "alert.decided": (e) => `decided alert ${e.target_id} as ${words(e.details.decision || "")}`,
+  "alert.investigated": (e) => `investigated alert ${e.target_id}: ${words(e.details.recommended_action || "")}, ${e.details.priority || ""}`,
+  "settings.updated": (e) => `changed the alert threshold from ${e.details.alert_threshold?.from} to ${e.details.alert_threshold?.to}`,
+  "policy.added": (e) => `added the policy "${e.details.title}"`,
+  "policy.deleted": (e) => `deleted the policy "${e.details.title}"`,
+  "analyst.created": (e) => `created the ${e.details.role} account "${e.details.name}"`,
+  "analyst.deactivated": (e) => `deactivated the account "${e.details.name}"`,
+  "sample_data.loaded": (e) => `loaded sample activity (${e.details.transactions} transactions, ${e.details.alerts} alerts)`,
+};
 const $ = (id) => document.getElementById(id);
 
 // ---------------------------------------------------------------- helpers
@@ -135,7 +145,17 @@ async function signIn(key) {
     return;
   }
   storeKey(key);
-  $("who").textContent = key.startsWith("demo") ? "Demo tenant" : "Signed in";
+  try {
+    const me = await api("/v1/me");
+    state.role = me.role;
+    $("who").textContent = me.demo ? "Demo tenant" : `${me.actor}, ${me.role}`;
+  } catch {
+    state.role = null;
+    $("who").textContent = "Signed in";
+  }
+  const admin = state.role === "admin";
+  $("seed").hidden = !admin;
+  $("seed-overview-row").hidden = !admin;
   if (!location.hash || location.hash === "#/") location.hash = "#/queue";
   else await route();
 }
@@ -177,7 +197,10 @@ async function loadQueue(reset) {
   $("empty-text").textContent = state.status === "open"
     ? "No open alerts. Load a few weeks of sample activity, scored by the real model, to see the queue at work."
     : "No decided alerts yet. Decisions you record appear here.";
-  $("seed").hidden = state.status !== "open";
+  $("seed").hidden = state.status !== "open" || state.role !== "admin";
+  if (!page.total && state.status === "open" && state.role !== "admin") {
+    $("empty-text").textContent = "No open alerts right now.";
+  }
   if (reset && page.items.length && !state.selected) openCase(page.items[0].id, false);
 }
 
@@ -325,7 +348,8 @@ function decisionSection(alert) {
   const section = el("section", { class: "decide", "aria-labelledby": "h-decide" }, el("h2", { id: "h-decide" }, "Decision"));
   if (alert.status === "decided") {
     section.append(el("p", { class: "status-line" },
-      alert.decision === "confirmed_fraud" ? "Confirmed fraud" : "Legitimate", ` on ${when(alert.decided_at)}`));
+      alert.decision === "confirmed_fraud" ? "Confirmed fraud" : "Legitimate",
+      alert.decided_by ? ` by ${alert.decided_by}` : "", ` on ${when(alert.decided_at)}`));
     if (alert.note) section.append(el("p", {}, alert.note));
     return section;
   }
@@ -367,6 +391,14 @@ async function renderOverview() {
   ];
   $("figures").replaceChildren(...figures.map(([k, v]) => el("div", {}, el("dt", {}, k), el("dd", {}, v))));
   drawHistogram(s.score_histogram, s.threshold);
+  $("activity").hidden = state.role !== "admin";
+  if (state.role === "admin") {
+    const log = await api("/v1/audit?limit=15");
+    $("activity-list").replaceChildren(...(log.items.length ? log.items.map((e) => el("li", {},
+      el("time", { datetime: e.created_at }, when(e.created_at)),
+      el("span", {}, el("span", { class: "actor" }, e.actor), " ",
+        (AUDIT_LABEL[e.action] || ((x) => words(x.action)))(e)))) : [el("li", {}, "No activity yet.")]));
+  }
 }
 
 function drawHistogram(bins, threshold) {

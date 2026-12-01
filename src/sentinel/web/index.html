@@ -74,10 +74,15 @@
         <svg id="histogram" role="img" aria-labelledby="hist-desc" viewBox="0 0 640 260"></svg>
         <p class="visually-hidden" id="hist-desc"></p>
       </figure>
-      <div class="row">
+      <div class="row" id="seed-overview-row">
         <button class="secondary" id="seed-overview" type="button">Load sample activity</button>
         <p class="fine" id="seed-overview-status" aria-live="polite"></p>
       </div>
+      <section class="activity" id="activity" aria-labelledby="activity-title" hidden>
+        <h2 id="activity-title">Recent activity</h2>
+        <p class="fine">Every decision, investigation and change, with who made it. Visible to admins.</p>
+        <ol class="activity-list" id="activity-list"></ol>
+      </section>
     </section>
 
   </main>

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from datetime import timedelta, timezone
 from typing import Protocol
 
@@ -21,6 +21,8 @@ from sentinel.investigator import Evidence, Narrator, analyze
 from sentinel.ml import Prediction
 from sentinel.models import (
     Alert,
+    Analyst,
+    AuditEvent,
     Investigation,
     PolicyDocument,
     PolicySection,
@@ -41,6 +43,43 @@ class Scorer(Protocol):
 
 class AlreadyDecided(Exception):
     pass
+
+
+@dataclass(frozen=True)
+class Principal:
+    """Who is calling: the tenant key (admin) or a named analyst account."""
+
+    tenant: Tenant
+    actor: str
+    role: str  # "admin" or "analyst"
+    analyst_id: int | None = None
+
+
+TENANT_ADMIN = "tenant-admin"
+NOTE_PREVIEW = 200
+
+
+def principal_by_key(session: Session, key: str) -> Principal | None:
+    key_hash = hash_api_key(key)
+    tenant = session.scalar(select(Tenant).where(Tenant.api_key_hash == key_hash))
+    if tenant is not None:
+        return Principal(tenant, TENANT_ADMIN, "admin")
+    analyst = session.scalar(select(Analyst).where(Analyst.api_key_hash == key_hash,
+                                                   Analyst.active.is_(True)))
+    if analyst is not None:
+        return Principal(session.get(Tenant, analyst.tenant_id), analyst.name, analyst.role,
+                         analyst.id)
+    return None
+
+
+def audit(session: Session, by: Principal | None, action: str, target_type: str | None = None,
+          target_id: int | None = None, details: dict | None = None) -> None:
+    """Stage an audit event; it is committed together with the change it describes."""
+    if by is None:
+        return
+    session.add(AuditEvent(tenant_id=by.tenant.id, actor=by.actor, role=by.role, action=action,
+                           target_type=target_type, target_id=target_id,
+                           details=details or {}))
 
 
 DEFAULT_PACK = load_default_pack()
@@ -156,15 +195,22 @@ def get_alert(session: Session, tenant: Tenant, alert_id: int) -> Alert | None:
                                               Alert.tenant_id == tenant.id))
 
 
-def decide_alert(session: Session, alert: Alert, decision: str, note: str | None) -> Alert:
+def decide_alert(session: Session, alert: Alert, decision: str, note: str | None,
+                 by: Principal | None = None) -> Alert:
     if alert.status != "open":
         raise AlreadyDecided(alert.id)
     alert.status, alert.decision, alert.note, alert.decided_at = "decided", decision, note, utcnow()
+    alert.decided_by = by.actor if by else None
+    audit(session, by, "alert.decided", "alert", alert.id,
+          details={"decision": decision, "note": note[:NOTE_PREVIEW] if note else None})
     session.commit()
     return alert
 
 
-def update_threshold(session: Session, tenant: Tenant, threshold: float) -> Tenant:
+def update_threshold(session: Session, tenant: Tenant, threshold: float,
+                     by: Principal | None = None) -> Tenant:
+    audit(session, by, "settings.updated", "tenant", tenant.id,
+          details={"alert_threshold": {"from": tenant.alert_threshold, "to": threshold}})
     tenant.alert_threshold = threshold
     session.commit()
     return tenant
@@ -213,7 +259,7 @@ def tenant_sections(session: Session, tenant: Tenant) -> list[Section]:
 
 
 def investigate_alert(session: Session, tenant: Tenant, alert: Alert,
-                      narrator: Narrator) -> Investigation:
+                      narrator: Narrator, by: Principal | None = None) -> Investigation:
     dossier = analyze(gather_evidence(session, tenant, alert), tenant_sections(session, tenant),
                       narrator)
     record = session.scalar(select(Investigation).where(Investigation.alert_id == alert.id))
@@ -228,6 +274,9 @@ def investigate_alert(session: Session, tenant: Tenant, alert: Alert,
     record.narrative = dossier.narrative
     record.narrator = dossier.narrator
     record.created_at = utcnow()
+    audit(session, by, "alert.investigated", "alert", alert.id,
+          details={"recommended_action": dossier.recommended_action,
+                   "priority": dossier.priority, "narrator": dossier.narrator})
     session.commit()
     return record
 
@@ -243,7 +292,8 @@ class NoSections(ValueError):
     pass
 
 
-def add_policy(session: Session, tenant: Tenant, title: str, content: str) -> PolicyDocument:
+def add_policy(session: Session, tenant: Tenant, title: str, content: str,
+               by: Principal | None = None) -> PolicyDocument:
     doc = PolicyDocument(tenant_id=tenant.id, title=title, content=content)
     session.add(doc)
     session.flush()
@@ -257,6 +307,8 @@ def add_policy(session: Session, tenant: Tenant, title: str, content: str) -> Po
         taken.add(sid)
         doc.sections.append(PolicySection(tenant_id=tenant.id, section_id=sid, title=s.title,
                                           text=s.text))
+    audit(session, by, "policy.added", "policy", doc.id,
+          details={"title": title, "sections": len(doc.sections)})
     session.commit()
     return doc
 
@@ -266,11 +318,13 @@ def list_policies(session: Session, tenant: Tenant) -> list[PolicyDocument]:
                                 .order_by(PolicyDocument.id)).all())
 
 
-def delete_policy(session: Session, tenant: Tenant, doc_id: int) -> bool:
+def delete_policy(session: Session, tenant: Tenant, doc_id: int,
+                  by: Principal | None = None) -> bool:
     doc = session.scalar(select(PolicyDocument).where(PolicyDocument.id == doc_id,
                                                       PolicyDocument.tenant_id == tenant.id))
     if doc is None:
         return False
+    audit(session, by, "policy.deleted", "policy", doc.id, details={"title": doc.title})
     session.delete(doc)
     session.commit()
     return True
@@ -315,7 +369,7 @@ def stats(session: Session, tenant: Tenant) -> dict:
 
 
 def seed_demo(session: Session, tenant: Tenant, scorer: Scorer, customers: int, days: int,
-              seed: int) -> dict:
+              seed: int, by: Principal | None = None) -> dict:
     """Generate synthetic activity ending now and score it in time order."""
     from sentinel.synthetic import START, generate_transactions
 
@@ -339,4 +393,48 @@ def seed_demo(session: Session, tenant: Tenant, scorer: Scorer, customers: int, 
             timestamp=(row["timestamp"].to_pydatetime() + shift).replace(tzinfo=brasilia))
         result, _ = score_transaction(session, tenant, data, scorer)
         alerts += result.alert_id is not None
+    audit(session, by, "sample_data.loaded", "tenant", tenant.id,
+          details={"seed": seed, "transactions": len(df), "alerts": alerts})
+    session.commit()
     return {"seed": seed, "transactions": len(df), "alerts": alerts}
+
+
+# ----------------------------------------------------------------- accounts
+
+def create_analyst(session: Session, tenant: Tenant, name: str, role: str,
+                   by: Principal | None = None) -> tuple[Analyst, str]:
+    key = generate_api_key()
+    analyst = Analyst(tenant_id=tenant.id, name=name, role=role, api_key_hash=hash_api_key(key))
+    session.add(analyst)
+    session.flush()
+    audit(session, by, "analyst.created", "analyst", analyst.id,
+          details={"name": name, "role": role})
+    session.commit()
+    return analyst, key
+
+
+def list_analysts(session: Session, tenant: Tenant) -> list[Analyst]:
+    return list(session.scalars(select(Analyst).where(Analyst.tenant_id == tenant.id)
+                                .order_by(Analyst.id)).all())
+
+
+def deactivate_analyst(session: Session, tenant: Tenant, analyst_id: int,
+                       by: Principal | None = None) -> bool:
+    analyst = session.scalar(select(Analyst).where(Analyst.id == analyst_id,
+                                                   Analyst.tenant_id == tenant.id))
+    if analyst is None:
+        return False
+    if analyst.active:
+        analyst.active = False
+        audit(session, by, "analyst.deactivated", "analyst", analyst.id,
+              details={"name": analyst.name})
+        session.commit()
+    return True
+
+
+def list_audit(session: Session, tenant: Tenant, limit: int,
+               offset: int) -> tuple[list[AuditEvent], int]:
+    base = select(AuditEvent).where(AuditEvent.tenant_id == tenant.id)
+    total = session.scalar(select(func.count()).select_from(base.subquery()))
+    items = session.scalars(base.order_by(AuditEvent.id.desc()).limit(limit).offset(offset)).all()
+    return list(items), int(total or 0)
