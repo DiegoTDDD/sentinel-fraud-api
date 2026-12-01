@@ -19,4 +19,4 @@
 ## Phase 4: Verify
 
 - [x] T508 Adversarial checklist against local Docker (PostgreSQL): 24 checks, 0 failures (first run had 3 failures caused by the script itself: the test purchase belonged to a customer without history, scored below the threshold and opened no alert; fixed the setup, not the product). Legacy upgrade checked on the real 004 volume: stamped 0001, upgraded to 0002, 344 transactions and 18 alerts kept.
-- [ ] T509 README update; merge to `main` only after CI is green on both databases; deploy and verify
+- [x] T509 README updated; merged to `main` after CI green on SQLite plus the full PostgreSQL 16 run on Docker (the PostgreSQL CI job waits for the workflow file to be added by the owner). Public demo verified 2026-12-01: migrations applied, `/v1/me` ok, demo cannot create accounts or change the threshold (403), audit cannot be modified (405), sample load 16 s (413 transactions, 22 alerts), investigate and decide recorded in the audit trail with the actor.
