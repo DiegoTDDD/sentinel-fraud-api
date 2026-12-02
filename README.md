@@ -16,7 +16,7 @@ Runs on Render's free tier: the first request after a quiet period can take abou
 
 Sentinel is a SaaS backend for fraud teams. Client companies (tenants) send card transactions; Sentinel computes behavioural features from that customer's own history, scores the risk with a gradient-boosted model, explains the score with per-transaction SHAP contributions, and opens alerts for analysts above a threshold each tenant controls. Analysts review alerts and record decisions through the same API.
 
-Features shipped: **001** fraud scoring core, **002** policy retrieval with an alert investigator, **003** the analyst desk, a web dashboard to work the queue, **004** fixes from a full review, and **005** analyst accounts with roles, an audit trail and database migrations.
+Features shipped: **001** fraud scoring core, **002** policy retrieval with an alert investigator, **003** the analyst desk, a web dashboard to work the queue, **004** fixes from a full review, and **005** analyst accounts with roles, an audit trail and database migrations, and **006** a redesigned app you can install on desktop and phone, with an Android package for Google Play.
 
 ## Highlights
 
@@ -31,7 +31,7 @@ Features shipped: **001** fraud scoring core, **002** policy retrieval with an a
 | **Investigator** | One call turns an alert into a dossier: matched fraud typologies, evidence, recommended action, priority and the policy sections behind them (BM25 retrieval over a default pack plus each tenant's own policies). |
 | **Grounded AI** | An optional LLM (local Ollama or any OpenAI-compatible API) writes the summary; it never picks the action, and sentences citing unretrieved sections or contradicting the action are removed. Without a model, a template writes it. |
 | **Analyst desk** | A web dashboard served by the API itself: alert queue with a risk ruler per alert, case file, one-click investigation with clickable policy citations, decisions, and an overview of the score distribution. No build step, no third-party scripts, strict Content-Security-Policy. |
-| **Tested** | 143 tests, written before the code (Spec Kit + TDD), including a model-quality floor, retrieval and investigation evaluation sets, and LLM guardrails. |
+| **Tested** | 151 tests, written before the code (Spec Kit + TDD), including a model-quality floor, retrieval and investigation evaluation sets, and LLM guardrails. |
 
 ## Architecture
 
@@ -141,6 +141,16 @@ Send each transaction's timestamp with the offset of the place where it happened
 | POST | `/v1/demo/seed` | Generate and score sample activity (max 80 customers, 21 days) |
 
 Full contract: [`specs/001-fraud-scoring-core/contracts/api.md`](specs/001-fraud-scoring-core/contracts/api.md). Interactive docs at `/docs`.
+
+## Install the app
+
+| Where | How |
+|---|---|
+| Windows, macOS, Linux | Open the demo in Chrome, Edge or Opera and choose *Install app* (sidebar button or the address-bar icon). It opens in its own window. |
+| Android | Open the demo in Chrome and choose *Install app*, or install the signed APK from the releases. A Play Store bundle (`.aab`) is built from [`android/`](android/README.md). |
+| iPhone | Safari, *Share > Add to Home Screen*. |
+
+The installed app caches only its shell (HTML, CSS, JavaScript, fonts, icons) through a service worker versioned by content, so a new release replaces the old cache; API responses are never cached. Fonts are self-hosted, so the page loads nothing from third parties and the Content-Security-Policy allows no outside origins.
 
 ## Analyst desk
 
@@ -267,7 +277,7 @@ src/sentinel/
   models.py      SQLAlchemy entities
   schemas.py     request/response contracts
   cli.py         generate | train | create-tenant
-tests/           143 tests: features, data, model quality, API, alerts, isolation,
+tests/           151 tests: features, data, model quality, API, alerts, isolation,
                  retrieval, investigator, guardrails, dashboard, review regressions,
                  accounts and audit, migrations (+2 PostgreSQL-only, +1 live LLM, opt-in)
 
@@ -287,7 +297,7 @@ O Sentinel é o backend de um SaaS para times de prevenção a fraude. Empresas 
 
 **Investigador (entrega 002):** para cada alerta, monta um dossiê com os padrões de fraude encontrados, as evidências, a ação recomendada, a prioridade e as seções de política que se aplicam (busca BM25 no pacote padrão e nas políticas próprias de cada empresa). Um modelo de linguagem opcional (Ollama local ou API compatível com OpenAI) escreve o resumo, mas nunca decide a ação; frases que citam seções não recuperadas ou que contradizem a ação são removidas. Testado ao vivo com `llama3.2:3b`: o teste revelou uma frase que sugeria outra ação, o que levou à checagem de coerência.
 
-**Destaques:** explicação das 3 principais razões de cada score; isolamento total entre empresas, com testes próprios; o mesmo código de features no treino e em produção; avaliação com divisão temporal e um padrão de fraude difícil de propósito, para não inflar as métricas; versão do modelo atrelada aos parâmetros e à impressão digital dos dados; p95 de 8,7 ms por requisição; 143 testes escritos antes do código.
+**Destaques:** explicação das 3 principais razões de cada score; isolamento total entre empresas, com testes próprios; o mesmo código de features no treino e em produção; avaliação com divisão temporal e um padrão de fraude difícil de propósito, para não inflar as métricas; versão do modelo atrelada aos parâmetros e à impressão digital dos dados; p95 de 8,7 ms por requisição; 151 testes escritos antes do código.
 
 **Métricas do modelo de referência** (holdout temporal com 25 mil transações): ROC-AUC 0,994, PR-AUC 0,904, recall de 89,6% com 1% de falso positivo. Os dados são sintéticos: os números mostram que o pipeline funciona de ponta a ponta, não o desempenho numa carteira real.
 
@@ -296,5 +306,7 @@ O Sentinel é o backend de um SaaS para times de prevenção a fraude. Empresas 
 **Painel do analista (entrega 003):** site servido pela própria API, com fila de alertas ordenada por risco (cada linha tem uma régua com o score e o limite da empresa), pasta do caso, investigação com um clique e citações clicáveis, registro de decisão e visão geral com a distribuição dos scores. Sem etapa de build, sem scripts de terceiros e com política de segurança de conteúdo restrita. O teste no navegador revelou que uma compra de US$ 2,55 era explicada como "valor alto"; a explicação foi corrigida e ganhou teste.
 
 **Revisão e limitações:** uma revisão completa depois das três entregas encontrou oito problemas, todos corrigidos com testes: o sinal de "madrugada" era calculado em UTC (uma compra às 22h em Brasília virava 1h da manhã); qualquer visitante podia alterar o demo compartilhado; a regra de 90 dias da política não era aplicada; dados de exemplo podiam entrar em empresas reais; o painel travava em caso de erro; o `/health` não checava o banco; títulos de políticas iam sem escape para o prompt; e a linha de comando não tinha testes. O projeto é de nível portfólio, não de produção: usa só dados sintéticos, os analistas usam chaves pessoais em vez de login com senha, e a busca de políticas é por palavras-chave.
+
+**App para PC e celular (entrega 006):** visual novo de console escuro para plantão de fraude, com um medidor de risco em cada caso, barra lateral no PC e abas embaixo no celular. Instala como app pelo navegador (Chrome, Edge ou Opera no Windows; Chrome no Android; Safari no iPhone) e há um pacote Android (`.aab`) pronto para a Play Store, gerado com Bubblewrap e assinado com uma chave guardada fora do repositório.
 
 **Contas, auditoria e migrações (entrega 005):** contas de analista com papéis (analista ou admin), cada uma com chave própria; trilha de auditoria que registra quem decidiu, investigou ou mudou cada coisa, gravada na mesma transação da mudança e sem possibilidade de edição pela API; e migrações de banco com Alembic, testadas atualizando um banco Postgres real da versão anterior sem perder dados. Antes de ser considerada pronta, a entrega passou por uma lista de 24 tentativas de ataque (analista tentando agir como admin, chave desativada, acesso entre empresas, alteração da auditoria), todas barradas. Os testes rodam em SQLite e em PostgreSQL.

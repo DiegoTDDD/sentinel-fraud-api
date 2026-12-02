@@ -137,7 +137,8 @@ def _register_app_routes(app: FastAPI, settings) -> None:
         return JSONResponse([{
             "relation": ["delegate_permission/common.handle_all_urls"],
             "target": {"namespace": "android_app", "package_name": settings.android_package,
-                       "sha256_cert_fingerprints": [settings.android_sha256]},
+                       "sha256_cert_fingerprints": [
+                           fp.strip() for fp in settings.android_sha256.split(",") if fp.strip()]},
         }])
 
 

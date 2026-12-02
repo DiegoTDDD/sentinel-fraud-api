@@ -13,3 +13,8 @@ services:
         value: sqlite:////tmp/sentinel.db
       - key: SENTINEL_DEMO_API_KEY
         value: demo-sentinel-2026
+      # Digital Asset Links for the Android app (public values, not secrets)
+      - key: SENTINEL_ANDROID_PACKAGE
+        value: com.diegotddd.sentinel
+      - key: SENTINEL_ANDROID_SHA256
+        value: 7C:BE:6A:16:9D:98:0C:5E:27:27:90:9D:4D:16:3C:A3:E2:1C:9A:87:AA:6C:3E:7F:48:B0:59:55:E4:3A:71:EF

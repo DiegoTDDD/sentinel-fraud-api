@@ -11,3 +11,7 @@ data/
 *.egg-info/
 .coverage
 htmlcov/
+android-build/
+*.jks
+*.keystore
+KEYSTORE-*

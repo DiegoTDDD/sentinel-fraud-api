@@ -1,0 +1,59 @@
+{
+    "packageId":  "com.diegotddd.sentinel",
+    "host":  "sentinel-fraud-api-3ixu.onrender.com",
+    "name":  "Sentinel fraud desk",
+    "launcherName":  "Sentinel",
+    "display":  "standalone",
+    "themeColor":  "#0E1325",
+    "themeColorDark":  "#0E1325",
+    "navigationColor":  "#0E1325",
+    "navigationColorDark":  "#0E1325",
+    "navigationDividerColor":  "#0E1325",
+    "navigationDividerColorDark":  "#0E1325",
+    "backgroundColor":  "#0E1325",
+    "enableNotifications":  false,
+    "startUrl":  "/app/",
+    "iconUrl":  "https://sentinel-fraud-api-3ixu.onrender.com/app/icons/icon-512.png",
+    "maskableIconUrl":  "https://sentinel-fraud-api-3ixu.onrender.com/app/icons/icon-maskable-512.png",
+    "splashScreenFadeOutDuration":  300,
+    "signingKey":  {
+                       "path":  "../upload-keystore.jks",
+                       "alias":  "sentinel-upload"
+                   },
+    "appVersionName":  "1.0.0",
+    "appVersionCode":  1,
+    "shortcuts":  [
+
+                  ],
+    "generatorApp":  "bubblewrap-cli",
+    "webManifestUrl":  "https://sentinel-fraud-api-3ixu.onrender.com/app/manifest.webmanifest",
+    "fallbackType":  "customtabs",
+    "features":  {
+
+                 },
+    "alphaDependencies":  {
+                              "enabled":  false
+                          },
+    "enableSiteSettingsShortcut":  true,
+    "isChromeOSOnly":  false,
+    "isMetaQuest":  false,
+    "fullScopeUrl":  "https://sentinel-fraud-api-3ixu.onrender.com/app/",
+    "minSdkVersion":  24,
+    "orientation":  "default",
+    "fingerprints":  [
+
+                     ],
+    "additionalTrustedOrigins":  [
+
+                                 ],
+    "retainedBundles":  [
+
+                        ],
+    "protocolHandlers":  [
+
+                         ],
+    "fileHandlers":  [
+
+                     ],
+    "appVersion":  "1.0.0"
+}

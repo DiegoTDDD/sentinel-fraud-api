@@ -37,7 +37,7 @@ An Android App Bundle (`.aab`) wraps the installed web app as a Trusted Web Acti
 - **FR-602**: Responsive app layout: sidebar at 1000 px and wider; bottom tab bar below; full-screen case view with back navigation on phones (`#/alert/{id}`).
 - **FR-603**: Web app manifest (`standalone`, theme colours, icons 192/512 and maskable 512) and a service worker that caches only the app shell, versioned per release.
 - **FR-604**: Content-Security-Policy stays strict: no third-party origins at all (fonts are self-hosted), plus `worker-src 'self'` and `manifest-src 'self'`.
-- **FR-605**: `/.well-known/assetlinks.json` served from configuration (package name and SHA-256 fingerprint via environment variables); 404 when not configured.
+- **FR-605**: `/.well-known/assetlinks.json` served from configuration (package name and one or more comma-separated SHA-256 fingerprints via environment variables, so both the upload key and Google Play's app-signing key can be trusted); 404 when not configured.
 - **FR-606**: Android App Bundle built with Bubblewrap; signing key stays on the owner's machine and is never committed.
 
 ## Out of scope

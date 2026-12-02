@@ -81,3 +81,13 @@ def test_assetlinks_served_from_configuration(monkeypatch):
 def test_fonts_are_served_with_the_font_type(client):
     r = client.get("/app/fonts/manrope-variable.woff2")
     assert r.status_code == 200 and r.headers["content-type"] == "font/woff2"
+
+
+def test_assetlinks_accepts_several_fingerprints(monkeypatch):
+    """Play App Signing re-signs the app: the upload key and Google's key must both be trusted."""
+    upload, google = "AA:" + ":".join(["11"] * 31), "BB:" + ":".join(["22"] * 31)
+    monkeypatch.setenv("SENTINEL_ANDROID_PACKAGE", "com.diegotddd.sentinel")
+    monkeypatch.setenv("SENTINEL_ANDROID_SHA256", f"{upload}, {google}")
+    with TestClient(create_app(database_url=fresh_db_url(), bundle=StubBundle())) as c:
+        body = c.get("/.well-known/assetlinks.json").json()
+        assert body[0]["target"]["sha256_cert_fingerprints"] == [upload, google]
