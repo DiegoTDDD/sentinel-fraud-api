@@ -241,6 +241,8 @@ After the three features shipped, a full review (coverage run, code read-through
 - **Small local LLM.** `llama3.2:3b` sometimes cites a valid but less relevant section; the guardrails keep it grounded, not insightful.
 - **Fixed currency rates** for amount normalisation.
 - **Free hosting.** The demo sleeps after inactivity (first request can take about a minute) and its data resets on restart.
+- **Deploys are manual.** The Render service builds from the public repository URL, so a push does not deploy by itself: deploy from the Render dashboard (*Manual Deploy > Deploy latest commit*) after CI passes.
+- **CI runs on SQLite.** PostgreSQL runs through `docker-compose.test.yml` (145 passed on PostgreSQL 16 on 2026-12-01); the PostgreSQL job in `.github/workflows/ci.yml` is not active.
 
 ## How it was built
 
@@ -269,7 +271,8 @@ tests/           143 tests: features, data, model quality, API, alerts, isolatio
                  retrieval, investigator, guardrails, dashboard, review regressions,
                  accounts and audit, migrations (+2 PostgreSQL-only, +1 live LLM, opt-in)
 
-Run on PostgreSQL: SENTINEL_TEST_DATABASE_URL=postgresql+psycopg://user:pass@host/db pytest
+Run the whole suite on PostgreSQL 16 with one command (no local Python needed):
+  docker compose -f docker-compose.test.yml run --rm tests
 ```
 
 ---
