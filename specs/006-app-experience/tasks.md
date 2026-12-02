@@ -1,0 +1,10 @@
+# Tasks: Installable App for Desktop and Phone
+
+- [x] T601 Tests: manifest, service worker, icons, CSP without third-party origins, assetlinks configured and not configured
+- [x] T602 Self-hosted fonts, logo and icons (192, 512, maskable)
+- [x] T603 Redesign: app shell (sidebar, bottom tabs), queue, case with risk gauge, overview, activity, sign-in
+- [x] T604 Manifest, service worker (shell cache, versioned), install button
+- [x] T605 `/.well-known/assetlinks.json` from environment
+- [x] T606 Browser check at 375 px and 1366 px (local Docker): sign-in, demo, queue, case with gauge, investigate, decide on phone, account sheet, overview, no horizontal scroll. Found and fixed: page-level scrolling on desktop (panes now scroll independently), woff2 served as octet-stream, histogram labels too small on phones, gauge sweep driven by requestAnimationFrame stalled in background windows (now a timer, always ends at the score). Installability is checked on the public HTTPS demo.
+- [ ] T607 Android App Bundle (Bubblewrap TWA), signed with a local upload key
+- [ ] T608 README, deploy, verify on the public demo

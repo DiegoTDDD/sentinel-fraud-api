@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
+import mimetypes
 import os
 import random
 import time
@@ -91,14 +93,52 @@ def create_app(database_url: str | None = None, bundle=None, narrator=None) -> F
         return response
 
     _register_routes(app)
+    _register_app_routes(app, settings)
     web_dir = resources.files("sentinel").joinpath("web")
     app.mount("/app", StaticFiles(directory=str(web_dir), html=True), name="app")
     return app
 
 
-CSP = ("default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; "
-       "font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; "
+mimetypes.add_type("font/woff2", ".woff2")
+mimetypes.add_type("application/manifest+json", ".webmanifest")
+
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; "
+       "img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; "
        "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+
+
+def _web_file(name: str) -> bytes:
+    return resources.files("sentinel").joinpath("web", name).read_bytes()
+
+
+def shell_version() -> str:
+    """Changes whenever the app shell changes, so installed apps drop stale caches."""
+    return "-".join(hashlib.sha256(_web_file(n)).hexdigest()[:8]
+                    for n in ("app.js", "app.css", "index.html"))
+
+
+def _register_app_routes(app: FastAPI, settings) -> None:
+    """Installable app: manifest, service worker and Android asset links (feature 006)."""
+    sw_source = _web_file("sw.js").decode("utf-8").replace("__VERSION__", shell_version())
+
+    @app.get("/app/sw.js", include_in_schema=False)
+    def service_worker() -> Response:
+        return Response(sw_source, media_type="text/javascript",
+                        headers={"Cache-Control": "no-cache"})
+
+    @app.get("/app/manifest.webmanifest", include_in_schema=False)
+    def manifest() -> Response:
+        return Response(_web_file("manifest.webmanifest"), media_type="application/manifest+json")
+
+    @app.get("/.well-known/assetlinks.json", include_in_schema=False)
+    def assetlinks() -> JSONResponse:
+        if not (settings.android_package and settings.android_sha256):
+            raise NOT_FOUND
+        return JSONResponse([{
+            "relation": ["delegate_permission/common.handle_all_urls"],
+            "target": {"namespace": "android_app", "package_name": settings.android_package,
+                       "sha256_cert_fingerprints": [settings.android_sha256]},
+        }])
 
 
 def get_session(request: Request) -> Iterator[Session]:

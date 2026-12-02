@@ -1,8 +1,9 @@
-// Sentinel analyst desk. No framework, no build step.
+// Sentinel fraud desk. No framework, no build step.
 // All server text is rendered through text nodes (FR-305).
 
 const KEY_STORE = "sentinel.apiKey";
 const PAGE = 20;
+const SVG_NS = "http://www.w3.org/2000/svg";
 const ACTION_LABEL = {
   block_card: "Block the card",
   hold_and_verify: "Hold and verify",
@@ -16,8 +17,6 @@ const TYPOLOGY_LABEL = {
   foreign_new_category: "Cross-border, new category",
   night_ecommerce: "Night-time online",
 };
-
-const state = { key: null, status: "open", offset: 0, total: 0, threshold: 0.7, selected: null, role: null };
 const AUDIT_LABEL = {
   "alert.decided": (e) => `decided alert ${e.target_id} as ${words(e.details.decision || "")}`,
   "alert.investigated": (e) => `investigated alert ${e.target_id}: ${words(e.details.recommended_action || "")}, ${e.details.priority || ""}`,
@@ -28,7 +27,10 @@ const AUDIT_LABEL = {
   "analyst.deactivated": (e) => `deactivated the account "${e.details.name}"`,
   "sample_data.loaded": (e) => `loaded sample activity (${e.details.transactions} transactions, ${e.details.alerts} alerts)`,
 };
+
+const state = { key: null, status: "open", offset: 0, threshold: 0.7, selected: null, role: null, me: null };
 const $ = (id) => document.getElementById(id);
+const phone = () => window.matchMedia("(max-width: 999px)").matches;
 
 // ---------------------------------------------------------------- helpers
 
@@ -36,7 +38,6 @@ function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
   for (const [k, v] of Object.entries(props)) {
     if (k === "class") node.className = v;
-    else if (k === "dataset") Object.assign(node.dataset, v);
     else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
     else if (v !== undefined && v !== null && v !== false) node.setAttribute(k, v === true ? "" : v);
   }
@@ -45,6 +46,13 @@ function el(tag, props = {}, ...children) {
     node.append(c instanceof Node ? c : document.createTextNode(String(c)));
   }
   return node;
+}
+
+function svg(tag, attrs = {}, text) {
+  const n = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+  if (text !== undefined) n.textContent = text;
+  return n;
 }
 
 function money(amount, currency) {
@@ -60,16 +68,9 @@ function when(iso) {
   return d.toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "UTC" }) + " UTC";
 }
 
-const pct = (x) => `${Math.max(0, Math.min(1, x)) * 100}%`;
-const level = (score) => (score >= state.threshold ? "high" : score >= 0.4 ? "medium" : "low");
 const words = (s) => s.replaceAll("_", " ");
-
-function ruler(score) {
-  const r = el("span", { class: "ruler", "aria-hidden": "true" }, el("span", { class: "tick" }), el("span", { class: "mark" }));
-  r.style.setProperty("--score", pct(score));
-  r.style.setProperty("--threshold", pct(state.threshold));
-  return r;
-}
+const level = (score) => (score >= state.threshold ? "high" : score >= 0.4 ? "medium" : "low");
+const levelColour = (score) => ({ high: "var(--danger)", medium: "var(--watch)", low: "var(--safe)" })[level(score)];
 
 function storeKey(key) {
   try { key ? sessionStorage.setItem(KEY_STORE, key) : sessionStorage.removeItem(KEY_STORE); } catch { /* storage unavailable */ }
@@ -101,31 +102,43 @@ async function api(path, { method = "GET", body } = {}) {
   return res.status === 204 ? null : res.json();
 }
 
+function failure(target, what, error) {
+  if (error.status === 401) return;
+  const reason = error instanceof ApiError ? error.message : "the server did not respond (check your connection)";
+  target.replaceChildren(el("p", { class: "error", role: "alert" }, `Could not ${what}: ${reason}.`));
+}
+
 // ---------------------------------------------------------------- routing
 
 function show(view) {
-  for (const v of ["signin", "queue", "overview"]) $(`view-${v}`).hidden = v !== view;
-  $("bar").hidden = view === "signin";
+  $("view-signin").hidden = view !== "signin";
+  $("shell").hidden = view === "signin";
+  $("view-queue").hidden = view !== "queue";
+  $("view-overview").hidden = view !== "overview";
   for (const a of document.querySelectorAll("[data-nav]")) {
     if (a.dataset.nav === view) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   }
 }
 
-function failure(target, what, error) {
-  if (error.status === 401) return; // signOut already shows the sign-in screen
-  const reason = error instanceof ApiError ? error.message : "the server did not respond";
-  target.replaceChildren(el("p", { class: "error", role: "alert" },
-    `Could not ${what}: ${reason}. Reload the page to try again.`));
-}
-
 async function route() {
   if (!state.key) { show("signin"); return; }
-  const view = location.hash === "#/overview" ? "overview" : "queue";
+  const hash = location.hash;
+  const alertMatch = hash.match(/^#\/alert\/(\d+)$/);
+  const view = hash === "#/overview" ? "overview" : "queue";
   show(view);
   try {
-    if (view === "overview") await renderOverview();
-    else await loadQueue(true);
+    if (view === "overview") {
+      await renderOverview();
+      return;
+    }
+    if (!$("alerts").children.length || !alertMatch) await loadQueue(true, !alertMatch);
+    if (alertMatch) {
+      $("view-queue").classList.add("reading");
+      await openCase(Number(alertMatch[1]), true);
+    } else {
+      $("view-queue").classList.remove("reading");
+    }
   } catch (e) {
     failure(view === "overview" ? $("figures") : $("queue-count"), `load the ${view}`, e);
   }
@@ -136,9 +149,9 @@ async function route() {
 async function signIn(key) {
   state.key = key;
   try {
-    const stats = await fetch("/v1/stats", { headers: { "X-API-Key": key } });
-    if (!stats.ok) throw new Error();
-    state.threshold = (await stats.json()).threshold;
+    const res = await fetch("/v1/stats", { headers: { "X-API-Key": key } });
+    if (!res.ok) throw new Error();
+    state.threshold = (await res.json()).threshold;
   } catch {
     state.key = null;
     $("signin-error").textContent = "That key was not accepted. Check it and try again.";
@@ -146,13 +159,15 @@ async function signIn(key) {
   }
   storeKey(key);
   try {
-    const me = await api("/v1/me");
-    state.role = me.role;
-    $("who").textContent = me.demo ? "Demo tenant" : `${me.actor}, ${me.role}`;
+    state.me = await api("/v1/me");
+    state.role = state.me.role;
   } catch {
+    state.me = null;
     state.role = null;
-    $("who").textContent = "Signed in";
   }
+  const label = !state.me ? "Signed in" : state.me.demo ? "Demo tenant" : `${state.me.actor}, ${state.me.role}`;
+  $("who").textContent = label;
+  $("sheet-who").textContent = label;
   const admin = state.role === "admin";
   $("seed").hidden = !admin;
   $("seed-overview-row").hidden = !admin;
@@ -163,9 +178,12 @@ async function signIn(key) {
 function signOut(message = "") {
   state.key = null;
   state.selected = null;
+  state.me = null;
   storeKey(null);
+  $("alerts").replaceChildren();
   $("signin-error").textContent = message;
   $("key").value = "";
+  if ($("account-sheet").open) $("account-sheet").close();
   show("signin");
 }
 
@@ -182,26 +200,23 @@ async function offerDemoKey() {
 
 // ---------------------------------------------------------------- queue
 
-async function loadQueue(reset) {
+async function loadQueue(reset, autoOpen = true) {
   if (reset) { state.offset = 0; $("alerts").replaceChildren(); }
   const page = await api(`/v1/alerts?status=${state.status}&limit=${PAGE}&offset=${state.offset}`);
-  state.total = page.total;
   state.offset += page.items.length;
-  const list = $("alerts");
-  for (const alert of page.items) list.append(alertRow(alert));
+  for (const alert of page.items) $("alerts").append(alertRow(alert));
   $("queue-count").textContent = page.total
     ? `${page.total} ${state.status} alert${page.total === 1 ? "" : "s"}, highest risk first`
     : "";
   $("more").hidden = state.offset >= page.total;
   $("empty").hidden = page.total > 0;
-  $("empty-text").textContent = state.status === "open"
-    ? "No open alerts. Load a few weeks of sample activity, scored by the real model, to see the queue at work."
-    : "No decided alerts yet. Decisions you record appear here.";
-  $("seed").hidden = state.status !== "open" || state.role !== "admin";
-  if (!page.total && state.status === "open" && state.role !== "admin") {
-    $("empty-text").textContent = "No open alerts right now.";
-  }
-  if (reset && page.items.length && !state.selected) openCase(page.items[0].id, false);
+  const admin = state.role === "admin";
+  $("empty-text").textContent = state.status === "decided"
+    ? "No decided alerts yet. Decisions you record appear here."
+    : admin ? "No open alerts. Load ten days of sample activity, scored by the real model, to see the desk at work."
+      : "No open alerts right now.";
+  $("seed").hidden = state.status !== "open" || !admin;
+  if (reset && autoOpen && page.items.length && !state.selected && !phone()) openCase(page.items[0].id, false);
 }
 
 function alertRow(alert) {
@@ -209,17 +224,16 @@ function alertRow(alert) {
   const node = $("tpl-alert").content.firstElementChild.cloneNode(true);
   const button = node.querySelector("button");
   button.dataset.id = alert.id;
+  button.style.setProperty("--level", levelColour(alert.risk_score));
   node.querySelector(".amount").textContent = money(tx.amount, tx.currency);
-  node.querySelector(".meta").textContent = `${words(tx.merchant_category)}, ${tx.channel}, ${tx.country}, ${when(tx.timestamp)}`;
-  const score = node.querySelector(".score");
-  score.textContent = alert.risk_score.toFixed(3);
-  score.classList.add(level(alert.risk_score));
-  const r = node.querySelector(".ruler");
-  r.style.setProperty("--score", pct(alert.risk_score));
-  r.style.setProperty("--threshold", pct(state.threshold));
+  node.querySelector(".pill").textContent = alert.risk_score.toFixed(3);
+  node.querySelector(".meta").textContent = `${words(tx.merchant_category)}, ${tx.channel === "ecommerce" ? "online" : tx.channel}, ${tx.country}, ${when(tx.timestamp)}`;
   button.setAttribute("aria-label", `${money(tx.amount, tx.currency)} at ${words(tx.merchant_category)}, risk ${alert.risk_score.toFixed(3)}`);
   if (state.selected === alert.id) button.setAttribute("aria-current", "true");
-  button.addEventListener("click", () => openCase(alert.id, true));
+  button.addEventListener("click", () => {
+    if (phone()) location.hash = `#/alert/${alert.id}`;
+    else openCase(alert.id, true);
+  });
   return node;
 }
 
@@ -230,6 +244,7 @@ async function seed(button, statusEl) {
     const r = await api("/v1/demo/seed", { method: "POST", body: { customers: 25, days: 10 } });
     statusEl.textContent = `Added ${r.transactions} transactions, ${r.alerts} became alerts.`;
     state.selected = null;
+    $("alerts").replaceChildren();
     await route();
   } catch (e) {
     statusEl.textContent = e.message;
@@ -239,6 +254,41 @@ async function seed(button, statusEl) {
 }
 
 // ---------------------------------------------------------------- case file
+
+function gauge(score) {
+  const point = (t, r) => [100 - r * Math.cos(t * Math.PI), 100 - r * Math.sin(t * Math.PI)];
+  const [tx1, ty1] = point(state.threshold, 64);
+  const [tx2, ty2] = point(state.threshold, 96);
+  const grad = svg("linearGradient", { id: "g-risk", x1: "0", x2: "1", y1: "0", y2: "0" });
+  grad.append(svg("stop", { offset: "0", "stop-color": "#3DD6B0" }), svg("stop", { offset: "0.55", "stop-color": "#F2B33D" }),
+    svg("stop", { offset: "1", "stop-color": "#FF5C6C" }));
+  const defs = svg("defs");
+  defs.append(grad);
+  const needle = svg("g", { class: "needle" });
+  needle.append(svg("line", { x1: "100", y1: "100", x2: "100", y2: "34", stroke: "#E8ECF7", "stroke-width": "5", "stroke-linecap": "round" }));
+  const pic = svg("svg", { viewBox: "0 0 200 112", "aria-hidden": "true" });
+  pic.append(defs,
+    svg("path", { d: "M20 100 A80 80 0 0 1 180 100", class: "track", fill: "none", "stroke-width": "16", "stroke-linecap": "round" }),
+    svg("path", { d: "M20 100 A80 80 0 0 1 180 100", fill: "none", stroke: "url(#g-risk)", "stroke-width": "16", "stroke-linecap": "round", opacity: "0.95" }),
+    svg("line", { x1: tx1, y1: ty1, x2: tx2, y2: ty2, stroke: "#E8ECF7", "stroke-width": "3", "stroke-dasharray": "3 3" }),
+    needle,
+    svg("circle", { cx: "100", cy: "100", r: "9", fill: "#E8ECF7" }));
+  const box = el("div", { class: "gauge", role: "img", "aria-label": `Risk score ${score.toFixed(3)}, alert threshold ${state.threshold.toFixed(2)}` },
+    pic,
+    el("div", { class: "readout" },
+      el("div", { class: "score" }, score.toFixed(3)),
+      el("div", { class: "label" }, `${level(score)} risk, threshold ${state.threshold.toFixed(2)}`)));
+  box.style.setProperty("--level", levelColour(score));
+  // One orchestrated moment: the needle sweeps to the score when the case opens.
+  // A timer (not requestAnimationFrame, which pauses in background windows) guarantees
+  // the needle always ends at the score; the sweep itself is skipped for reduced motion.
+  const angle = `${-90 + Math.max(0, Math.min(1, score)) * 180}deg`;
+  setTimeout(() => {
+    needle.classList.add("sweep");
+    needle.style.setProperty("--angle", angle);
+  }, 40);
+  return box;
+}
 
 async function openCase(id, focus) {
   state.selected = id;
@@ -254,37 +304,50 @@ async function openCase(id, focus) {
     try { investigation = await api(`/v1/alerts/${id}/investigation`); } catch (e) { if (e.status !== 404) throw e; }
     renderCase(alert, investigation);
   } catch (e) {
-    failure(box, "open this case", e);
+    box.replaceChildren(backButton());
+    const msg = el("div");
+    box.append(msg);
+    failure(msg, "open this case", e);
     return;
   }
   if (focus) box.querySelector("h1")?.focus();
+  if (phone()) window.scrollTo(0, 0);
+}
+
+function backButton() {
+  const b = el("button", { class: "back", type: "button", onclick: () => { location.hash = "#/queue"; } });
+  const icon = svg("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" });
+  icon.append(svg("path", { d: "M15 5l-7 7 7 7" }));
+  b.append(icon, document.createTextNode("Alerts"));
+  return b;
 }
 
 function renderCase(alert, investigation) {
   const tx = alert.transaction;
   const box = $("case");
-  const heading = el("h1", { class: "case-amount", tabindex: "-1" }, money(tx.amount, tx.currency));
-  const caseRuler = el("div", { class: "case-ruler" }, ruler(alert.risk_score));
-  const legend = el("p", { class: "ruler-legend" },
-    el("span", {}, `Score ${alert.risk_score.toFixed(3)} (${level(alert.risk_score)} risk)`),
-    el("span", {}, `Alert threshold ${state.threshold.toFixed(2)}`));
+  const top = el("div", { class: "case-top" },
+    el("div", {},
+      el("h1", { class: "case-amount", tabindex: "-1" }, money(tx.amount, tx.currency)),
+      el("p", { class: "case-line" }, `${words(tx.merchant_category)} merchant, ${tx.channel === "ecommerce" ? "online (card not present)" : tx.channel}, ${tx.country}`),
+      el("p", { class: "case-line" }, `${when(tx.timestamp)}, customer ${tx.customer_id}`)),
+    gauge(alert.risk_score));
 
-  const reasons = el("section", { "aria-labelledby": "h-reasons" },
+  const reasons = el("section", { class: "panel", "aria-labelledby": "h-reasons" },
     el("h2", { id: "h-reasons" }, "Why the model flagged it"),
     el("ul", { class: "reasons" }, tx.reasons.map((r) => el("li", {}, r))));
 
-  const dossier = el("section", { "aria-labelledby": "h-dossier" }, el("h2", { id: "h-dossier" }, "Investigation"));
+  const dossier = el("section", { class: "panel", "aria-labelledby": "h-dossier" }, el("h2", { id: "h-dossier" }, "Investigation"));
   if (investigation) dossier.append(...renderDossier(investigation));
-  else dossier.append(el("p", { class: "fine" }, "The investigator gathers the evidence, matches fraud patterns and cites the policies that apply."));
-  const run = el("button", { class: investigation ? "secondary" : "primary", type: "button" },
-    investigation ? "Run the investigation again" : "Investigate");
+  else dossier.append(el("p", { class: "fine" }, "Gathers the evidence, matches known fraud patterns and cites the policies that apply."));
+  const run = el("button", { class: `btn ${investigation ? "ghost" : "primary"}`, type: "button" },
+    investigation ? "Investigate again" : "Investigate");
   run.addEventListener("click", async () => {
     run.disabled = true;
     run.textContent = "Investigating";
     try {
       const inv = await api(`/v1/alerts/${alert.id}/investigate`, { method: "POST" });
       renderCase(alert, inv);
-      $("h-dossier").scrollIntoView({ block: "start" });
+      $("h-dossier").scrollIntoView({ block: "start", behavior: "auto" });
     } catch (e) {
       run.disabled = false;
       run.textContent = "Investigate";
@@ -293,37 +356,29 @@ function renderCase(alert, investigation) {
   });
   dossier.append(el("div", { class: "row spaced" }, run));
 
-  box.replaceChildren(
-    heading,
-    el("p", { class: "case-line" },
-      `${words(tx.merchant_category)} merchant, ${tx.channel === "ecommerce" ? "online (card not present)" : tx.channel}, ${tx.country}, ${when(tx.timestamp)}`),
-    el("p", { class: "case-line" }, `Customer ${tx.customer_id}, transaction ${tx.external_id}`),
-    caseRuler, legend, reasons, dossier, decisionSection(alert));
+  box.replaceChildren(backButton(), top, reasons, dossier, decisionSection(alert));
 }
 
 function renderDossier(inv) {
   const ids = new Set(inv.citations.map((c) => c.section_id));
   const verdict = el("div", { class: "verdict" },
     el("span", { class: `action ${inv.recommended_action}` }, ACTION_LABEL[inv.recommended_action]),
-    el("span", { class: "priority", title: "Priority" }, inv.priority),
-    el("span", { class: "typologies" },
-      inv.typologies.length ? inv.typologies.map((t) => TYPOLOGY_LABEL[t] || words(t)).join(", ") : "No known fraud pattern"));
+    el("span", { class: `tag ${inv.priority.toLowerCase()}`, title: "Priority" }, inv.priority),
+    ...(inv.typologies.length ? inv.typologies : ["none"]).map((t) =>
+      el("span", { class: "tag" }, t === "none" ? "No known pattern" : TYPOLOGY_LABEL[t] || words(t))));
 
   const narrative = el("p", { class: "narrative" });
   for (const part of inv.narrative.split(/(\[[A-Z0-9][A-Z0-9.\-]+\])/)) {
     const m = part.match(/^\[([A-Z0-9][A-Z0-9.\-]+)\]$/);
     if (m && ids.has(m[1])) {
-      narrative.append(el("button", {
-        class: "cite", type: "button", "aria-label": `Show policy ${m[1]}`,
-        onclick: () => revealCitation(m[1]),
-      }, m[1]));
+      narrative.append(el("button", { class: "cite", type: "button", "aria-label": `Show policy ${m[1]}`, onclick: () => revealCitation(m[1]) }, m[1]));
     } else {
       narrative.append(document.createTextNode(part));
     }
   }
   const narrator = el("p", { class: "narrator" },
-    inv.narrator.startsWith("llm:") ? `Summary written by ${inv.narrator.slice(4)}; action and priority set by policy rules.`
-      : inv.narrator === "template" ? "Summary written from a template; action and priority set by policy rules."
+    inv.narrator.startsWith("llm:") ? `Summary written by ${inv.narrator.slice(4)}. Action and priority come from policy rules.`
+      : inv.narrator === "template" ? "Summary written from a template. Action and priority come from policy rules."
         : `Summary written from a template (${inv.narrator.replace(/^template \(|\)$/g, "")}).`);
 
   const evidence = el("div", {}, el("h3", {}, "Evidence"), el("ul", { class: "evidence" }, inv.evidence.map((e) => el("li", {}, e))));
@@ -331,7 +386,7 @@ function renderDossier(inv) {
     inv.citations.map((c) => el("details", { id: `cite-${c.section_id}` },
       el("summary", {}, el("span", { class: "sid" }, c.section_id), c.title),
       el("p", {}, c.excerpt))));
-  return [verdict, narrative, narrator, el("section", {}, evidence), el("section", {}, citations)];
+  return [verdict, narrative, narrator, el("div", { class: "subgrid" }, evidence, citations)];
 }
 
 function revealCitation(id) {
@@ -345,7 +400,7 @@ function revealCitation(id) {
 }
 
 function decisionSection(alert) {
-  const section = el("section", { class: "decide", "aria-labelledby": "h-decide" }, el("h2", { id: "h-decide" }, "Decision"));
+  const section = el("section", { class: "panel decide", "aria-labelledby": "h-decide" }, el("h2", { id: "h-decide" }, "Decision"));
   if (alert.status === "decided") {
     section.append(el("p", { class: "status-line" },
       alert.decision === "confirmed_fraud" ? "Confirmed fraud" : "Legitimate",
@@ -354,26 +409,31 @@ function decisionSection(alert) {
     return section;
   }
   const note = el("textarea", { id: "note", maxlength: "1000", "aria-describedby": "note-help" });
-  const help = el("p", { class: "fine tight", id: "note-help" }, "Optional. Do not include card numbers or one-time codes.");
+  const help = el("p", { class: "fine", id: "note-help" }, "Optional. Never include card numbers or one-time codes.");
   const error = el("p", { class: "error", role: "alert" });
   const decide = (decision) => async (event) => {
-    event.target.disabled = true;
+    event.currentTarget.disabled = true;
+    const button = event.currentTarget;
     try {
       await api(`/v1/alerts/${alert.id}/decision`, { method: "POST", body: { decision, note: note.value.trim() || null } });
       state.selected = null;
+      if (phone()) {
+        $("alerts").replaceChildren();
+        location.hash = "#/queue";
+        return;
+      }
       await loadQueue(true);
       $("case").scrollIntoView({ block: "start" });
-      $("case").querySelector("h1")?.focus();
       if (!$("alerts").children.length) $("case").replaceChildren(el("p", { class: "placeholder" }, "Decision recorded. The queue is clear."));
     } catch (e) {
       error.textContent = e.message;
-      event.target.disabled = false;
+      button.disabled = false;
     }
   };
   section.append(el("label", { for: "note" }, "Note for the record"), help, note, error,
     el("div", { class: "row" },
-      el("button", { class: "danger", type: "button", onclick: decide("confirmed_fraud") }, "Confirm fraud"),
-      el("button", { class: "secondary", type: "button", onclick: decide("legitimate") }, "Mark legitimate")));
+      el("button", { class: "btn danger", type: "button", onclick: decide("confirmed_fraud") }, "Confirm fraud"),
+      el("button", { class: "btn ghost", type: "button", onclick: decide("legitimate") }, "Mark legitimate")));
   return section;
 }
 
@@ -387,7 +447,7 @@ async function renderOverview() {
     ["Transactions scored", s.transactions.toLocaleString("en")],
     ["Open alerts", s.alerts.open.toLocaleString("en")],
     ["Decided alerts", s.alerts.decided.toLocaleString("en")],
-    ["Confirmed as fraud", decided ? `${Math.round((s.decisions.confirmed_fraud / decided) * 100)}% of decided` : "No decisions yet"],
+    ["Confirmed as fraud", decided ? `${Math.round((s.decisions.confirmed_fraud / decided) * 100)}%` : "None yet"],
   ];
   $("figures").replaceChildren(...figures.map(([k, v]) => el("div", {}, el("dt", {}, k), el("dd", {}, v))));
   drawHistogram(s.score_histogram, s.threshold);
@@ -396,38 +456,52 @@ async function renderOverview() {
     const log = await api("/v1/audit?limit=15");
     $("activity-list").replaceChildren(...(log.items.length ? log.items.map((e) => el("li", {},
       el("time", { datetime: e.created_at }, when(e.created_at)),
-      el("span", {}, el("span", { class: "actor" }, e.actor), " ",
-        (AUDIT_LABEL[e.action] || ((x) => words(x.action)))(e)))) : [el("li", {}, "No activity yet.")]));
+      el("span", {}, el("span", { class: "actor" }, e.actor), " ", (AUDIT_LABEL[e.action] || ((x) => words(x.action)))(e))))
+      : [el("li", {}, "No activity yet.")]));
   }
 }
 
 function drawHistogram(bins, threshold) {
-  const svg = $("histogram");
-  const NS = "http://www.w3.org/2000/svg";
-  const W = 640, H = 260, L = 44, R = 16, T = 24, B = 34;
+  const W = 640, H = 260, L = 36, R = 16, T = 28, B = 34;
   const max = Math.max(1, ...bins);
   const scale = (v) => (Math.sqrt(v) / Math.sqrt(max)) * (H - T - B);
   const bw = (W - L - R) / bins.length;
-  const s = (tag, attrs, text) => {
-    const n = document.createElementNS(NS, tag);
-    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
-    if (text !== undefined) n.textContent = text;
-    return n;
-  };
-  const colour = (i) => ((i + 0.5) / bins.length >= threshold ? "#b3261e" : (i + 0.5) / bins.length >= 0.4 ? "#c98a1b" : "#3f7d5b");
-  const nodes = [s("line", { x1: L, x2: W - R, y1: H - B, y2: H - B, stroke: "#5b6676" })];
+  const colour = (i) => ((i + 0.5) / bins.length >= threshold ? "#FF5C6C" : (i + 0.5) / bins.length >= 0.4 ? "#F2B33D" : "#3DD6B0");
+  const nodes = [svg("line", { x1: L, x2: W - R, y1: H - B, y2: H - B, stroke: "#263052" })];
   bins.forEach((v, i) => {
     const h = scale(v);
-    const x = L + i * bw + 3;
-    nodes.push(s("rect", { x, y: H - B - h, width: bw - 6, height: Math.max(h, v ? 1 : 0), fill: colour(i), rx: 2 }));
-    if (v) nodes.push(s("text", { x: x + (bw - 6) / 2, y: H - B - h - 6, "text-anchor": "middle" }, v.toLocaleString("en")));
+    const x = L + i * bw + 4;
+    nodes.push(svg("rect", { x, y: H - B - h, width: bw - 8, height: Math.max(h, v ? 2 : 0), fill: colour(i), rx: 4 }));
+    if (v) nodes.push(svg("text", { x: x + (bw - 8) / 2, y: H - B - h - 7, "text-anchor": "middle" }, v.toLocaleString("en")));
   });
-  for (const t of [0, 0.5, 1]) nodes.push(s("text", { x: L + t * (W - L - R), y: H - 12, "text-anchor": "middle" }, t.toFixed(1)));
+  for (const t of [0, 0.5, 1]) nodes.push(svg("text", { x: L + t * (W - L - R), y: H - 12, "text-anchor": "middle" }, t.toFixed(1)));
   const tx = L + threshold * (W - L - R);
-  nodes.push(s("line", { x1: tx, x2: tx, y1: T - 8, y2: H - B, stroke: "#1b2430", "stroke-dasharray": "4 4" }));
-  nodes.push(s("text", { x: tx + 6, y: T - 10 }, `threshold ${threshold.toFixed(2)}`));
-  svg.replaceChildren(...nodes);
+  nodes.push(svg("line", { x1: tx, x2: tx, y1: T - 10, y2: H - B, stroke: "#E8ECF7", "stroke-dasharray": "4 4" }));
+  nodes.push(svg("text", { x: tx + 6, y: T - 12 }, `threshold ${threshold.toFixed(2)}`));
+  $("histogram").replaceChildren(...nodes);
   $("hist-desc").textContent = `Score histogram in ten bins from 0 to 1: ${bins.join(", ")} transactions. Threshold ${threshold.toFixed(2)}. Bar heights use a square-root scale.`;
+}
+
+// ---------------------------------------------------------------- install (PWA)
+
+let installPrompt = null;
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  installPrompt = e;
+  $("install").hidden = false;
+  $("sheet-install").hidden = false;
+});
+async function install() {
+  if (!installPrompt) return;
+  installPrompt.prompt();
+  await installPrompt.userChoice;
+  installPrompt = null;
+  $("install").hidden = true;
+  $("sheet-install").hidden = true;
+}
+window.addEventListener("appinstalled", () => { $("install").hidden = true; $("sheet-install").hidden = true; });
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
 }
 
 // ---------------------------------------------------------------- start
@@ -435,10 +509,15 @@ function drawHistogram(bins, threshold) {
 $("signin-form").addEventListener("submit", (e) => {
   e.preventDefault();
   const key = $("key").value.trim();
-  if (!key) { $("signin-error").textContent = "Enter your tenant API key."; return; }
+  if (!key) { $("signin-error").textContent = "Enter your API key."; return; }
   signIn(key);
 });
 $("signout").addEventListener("click", () => signOut());
+$("sheet-signout").addEventListener("click", () => signOut());
+$("install").addEventListener("click", install);
+$("sheet-install").addEventListener("click", install);
+$("account-tab").addEventListener("click", () => $("account-sheet").showModal());
+$("sheet-close").addEventListener("click", () => $("account-sheet").close());
 $("more").addEventListener("click", () => loadQueue(false).catch((e) => failure($("queue-count"), "load more alerts", e)));
 $("seed").addEventListener("click", (e) => seed(e.currentTarget, $("seed-status")));
 $("seed-overview").addEventListener("click", (e) => seed(e.currentTarget, $("seed-overview-status")));
@@ -451,7 +530,7 @@ for (const b of document.querySelectorAll("[data-status]")) {
     loadQueue(true).catch((e) => failure($("queue-count"), "load the queue", e));
   });
 }
-window.addEventListener("hashchange", () => route().catch(() => {}));
+window.addEventListener("hashchange", () => route());
 
 const saved = loadKey();
 offerDemoKey();

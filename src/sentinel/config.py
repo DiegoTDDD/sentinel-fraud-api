@@ -32,6 +32,8 @@ class Settings:
     llm_model: str = "llama3.2:3b"
     llm_api_key: str | None = None
     llm_timeout: float = 120.0
+    android_package: str | None = None
+    android_sha256: str | None = None
 
 
 def get_settings() -> Settings:
@@ -44,4 +46,6 @@ def get_settings() -> Settings:
         llm_model=os.getenv("SENTINEL_LLM_MODEL", "llama3.2:3b"),
         llm_api_key=os.getenv("SENTINEL_LLM_API_KEY") or None,
         llm_timeout=float(os.getenv("SENTINEL_LLM_TIMEOUT", "120")),
+        android_package=os.getenv("SENTINEL_ANDROID_PACKAGE") or None,
+        android_sha256=os.getenv("SENTINEL_ANDROID_SHA256") or None,
     )

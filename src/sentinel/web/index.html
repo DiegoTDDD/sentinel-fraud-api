@@ -2,98 +2,132 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Sentinel · Analyst desk</title>
-  <meta name="description" content="Fraud alert queue, investigations and decisions.">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&display=swap">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Sentinel · Fraud desk</title>
+  <meta name="description" content="Work card-fraud alerts: risk scores, investigations with policy citations, decisions.">
+  <meta name="theme-color" content="#0E1325">
+  <meta name="color-scheme" content="dark">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" href="icons/favicon-48.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="preload" href="fonts/manrope-variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="app.css">
   <script type="module" src="app.js"></script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
 
-  <header class="bar" id="bar" hidden>
-    <a class="brand" href="#/queue">Sentinel</a>
-    <nav aria-label="Main">
-      <a href="#/queue" data-nav="queue">Queue</a>
-      <a href="#/overview" data-nav="overview">Overview</a>
-      <a href="/docs">API docs</a>
-    </nav>
-    <span class="who" id="who"></span>
-    <button class="quiet" id="signout" type="button">Sign out</button>
-  </header>
-
-  <main id="main" tabindex="-1">
-
-    <section class="signin" id="view-signin" hidden>
-      <h1>Analyst desk</h1>
-      <p class="lede">Work the fraud alert queue: open a case, run the investigator and record a decision.</p>
+  <!-- Sign in -->
+  <section class="signin" id="view-signin" hidden>
+    <div class="signin-card">
+      <img class="signin-logo" src="icons/logo.svg" alt="" width="72" height="72">
+      <h1>Sentinel</h1>
+      <p class="lede">The fraud desk for card payments: every alert scored, explained and decided.</p>
       <form id="signin-form" novalidate>
-        <label for="key">Tenant API key</label>
-        <input id="key" name="key" type="password" autocomplete="off" spellcheck="false" required>
+        <label for="key">API key</label>
+        <input id="key" name="key" type="password" autocomplete="off" spellcheck="false" placeholder="sk_..." required>
         <p class="error" id="signin-error" role="alert"></p>
-        <div class="row">
-          <button class="primary" type="submit">Sign in</button>
-          <button class="secondary" id="use-demo" type="button" hidden>Use the demo key</button>
-        </div>
+        <button class="btn primary wide" type="submit">Sign in</button>
+        <button class="btn ghost wide" id="use-demo" type="button" hidden>Try the demo</button>
       </form>
-      <p class="fine">The key stays in this browser tab and is cleared when you close it.</p>
-    </section>
+      <p class="fine">Your key stays in this window and is cleared when you close it.</p>
+    </div>
+  </section>
 
-    <section class="desk" id="view-queue" hidden>
-      <div class="queue" aria-labelledby="queue-title">
-        <div class="queue-head">
-          <h1 id="queue-title">Alerts</h1>
-          <div class="toggle" role="group" aria-label="Alert status">
-            <button type="button" data-status="open" aria-pressed="true">Open</button>
-            <button type="button" data-status="decided" aria-pressed="false">Decided</button>
+  <!-- App shell -->
+  <div class="shell" id="shell" hidden>
+    <aside class="rail" aria-label="Main">
+      <a class="brand" href="#/queue"><img src="icons/logo.svg" alt="" width="32" height="32"><span>Sentinel</span></a>
+      <nav class="tabs">
+        <a href="#/queue" data-nav="queue">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>Queue</span>
+        </a>
+        <a href="#/overview" data-nav="overview">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V11M12 20V4M19 20v-6"/></svg><span>Overview</span>
+        </a>
+        <a href="/docs" class="desktop-only">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4h9l3 3v13H8zM8 4v16M12 10h5M12 14h5"/></svg><span>API docs</span>
+        </a>
+        <button type="button" class="tab-button" id="account-tab">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg><span>Account</span>
+        </button>
+      </nav>
+      <div class="rail-foot">
+        <button class="btn ghost small" id="install" type="button" hidden>Install app</button>
+        <p class="who" id="who"></p>
+        <button class="btn ghost small" id="signout" type="button">Sign out</button>
+      </div>
+    </aside>
+
+    <main id="main" tabindex="-1">
+
+      <!-- Queue + case -->
+      <section class="desk" id="view-queue" hidden>
+        <div class="queue" id="queue-pane">
+          <header class="pane-head">
+            <h1>Alerts</h1>
+            <div class="segmented" role="group" aria-label="Alert status">
+              <button type="button" data-status="open" aria-pressed="true">Open</button>
+              <button type="button" data-status="decided" aria-pressed="false">Decided</button>
+            </div>
+          </header>
+          <p class="count" id="queue-count" aria-live="polite"></p>
+          <ol class="alerts" id="alerts"></ol>
+          <button class="btn ghost more" id="more" type="button" hidden>Show more</button>
+          <div class="empty" id="empty" hidden>
+            <img src="icons/logo.svg" alt="" width="56" height="56">
+            <p id="empty-text">No open alerts.</p>
+            <button class="btn primary" id="seed" type="button">Load sample activity</button>
+            <p class="fine" id="seed-status" aria-live="polite"></p>
           </div>
         </div>
-        <p class="count" id="queue-count" aria-live="polite"></p>
-        <ol class="alerts" id="alerts"></ol>
-        <button class="secondary more" id="more" type="button" hidden>Show more</button>
-        <div class="empty" id="empty" hidden>
-          <p id="empty-text">No open alerts.</p>
-          <button class="primary" id="seed" type="button">Load sample activity</button>
-          <p class="fine" id="seed-status" aria-live="polite"></p>
-        </div>
-      </div>
 
-      <article class="case" id="case" aria-live="polite">
-        <p class="placeholder">Select an alert to open its case file.</p>
-      </article>
-    </section>
-
-    <section class="overview" id="view-overview" hidden>
-      <h1>Overview</h1>
-      <dl class="figures" id="figures"></dl>
-      <figure class="histogram">
-        <figcaption>How scores are spread across all scored transactions. The dashed line is your alert threshold.</figcaption>
-        <svg id="histogram" role="img" aria-labelledby="hist-desc" viewBox="0 0 640 260"></svg>
-        <p class="visually-hidden" id="hist-desc"></p>
-      </figure>
-      <div class="row" id="seed-overview-row">
-        <button class="secondary" id="seed-overview" type="button">Load sample activity</button>
-        <p class="fine" id="seed-overview-status" aria-live="polite"></p>
-      </div>
-      <section class="activity" id="activity" aria-labelledby="activity-title" hidden>
-        <h2 id="activity-title">Recent activity</h2>
-        <p class="fine">Every decision, investigation and change, with who made it. Visible to admins.</p>
-        <ol class="activity-list" id="activity-list"></ol>
+        <article class="case" id="case" aria-live="polite">
+          <p class="placeholder">Select an alert to open its case file.</p>
+        </article>
       </section>
-    </section>
 
-  </main>
+      <!-- Overview -->
+      <section class="overview" id="view-overview" hidden>
+        <header class="pane-head"><h1>Overview</h1></header>
+        <dl class="figures" id="figures"></dl>
+        <figure class="panel histogram">
+          <figcaption>Score distribution of every transaction. The dashed line is your alert threshold.</figcaption>
+          <svg id="histogram" role="img" aria-labelledby="hist-desc" viewBox="0 0 640 260"></svg>
+          <p class="visually-hidden" id="hist-desc"></p>
+        </figure>
+        <div class="row" id="seed-overview-row">
+          <button class="btn ghost" id="seed-overview" type="button">Load sample activity</button>
+          <p class="fine" id="seed-overview-status" aria-live="polite"></p>
+        </div>
+        <section class="panel activity" id="activity" aria-labelledby="activity-title" hidden>
+          <h2 id="activity-title">Recent activity</h2>
+          <ol class="timeline" id="activity-list"></ol>
+        </section>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- Account sheet (phones) -->
+  <dialog class="sheet" id="account-sheet" aria-labelledby="sheet-title">
+    <h2 id="sheet-title">Account</h2>
+    <p class="who" id="sheet-who"></p>
+    <div class="sheet-actions">
+      <button class="btn ghost wide" id="sheet-install" type="button" hidden>Install app</button>
+      <a class="btn ghost wide" href="/docs">API docs</a>
+      <button class="btn danger wide" id="sheet-signout" type="button">Sign out</button>
+      <button class="btn ghost wide" id="sheet-close" type="button">Close</button>
+    </div>
+  </dialog>
 
   <template id="tpl-alert">
     <li>
       <button type="button" class="alert-row">
+        <span class="band" aria-hidden="true"></span>
         <span class="amount"></span>
+        <span class="pill"></span>
         <span class="meta"></span>
-        <span class="ruler" aria-hidden="true"><span class="tick"></span><span class="mark"></span></span>
-        <span class="score"></span>
       </button>
     </li>
   </template>

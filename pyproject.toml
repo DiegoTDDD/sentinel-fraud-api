@@ -32,7 +32,7 @@ sentinel = "sentinel.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-sentinel = ["policies/*.md", "web/*", "migrations/*.py", "migrations/*.mako", "migrations/versions/*.py"]
+sentinel = ["policies/*.md", "web/*", "web/fonts/*", "web/icons/*", "migrations/*.py", "migrations/*.mako", "migrations/versions/*.py"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
