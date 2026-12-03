@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from sentinel.config import CHANNELS, MERCHANT_CATEGORIES, SUPPORTED_CURRENCIES
 
+EMAIL_PATTERN = r"^\s*[^@\s]+@[^@\s]+\.[^@\s]+\s*$"
 
 class TransactionIn(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
@@ -229,6 +230,9 @@ class AnalystIn(BaseModel):
 
     name: str = Field(min_length=1, max_length=80)
     role: Literal["analyst", "admin"] = "analyst"
+    email: str | None = Field(default=None, max_length=254, pattern=EMAIL_PATTERN,
+                              description="Lets the analyst sign in with a password; "
+                                          "a one-time setup link is returned.")
 
 
 class AnalystOut(BaseModel):
@@ -239,10 +243,38 @@ class AnalystOut(BaseModel):
     role: str
     active: bool
     created_at: datetime
+    email: str | None = None
+    has_password: bool = False
 
 
 class AnalystCreated(AnalystOut):
     api_key: str
+    setup_token: str | None = Field(
+        default=None, description="One-time, 72 hours. Open /app/#/setup/<token> to choose "
+                                  "a password. Shown only once.")
+
+
+class LoginIn(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=1, max_length=256)
+
+
+class SetupPasswordIn(BaseModel):
+    token: str = Field(min_length=10, max_length=128)
+    password: str = Field(min_length=1, max_length=256)
+
+
+class SessionOut(BaseModel):
+    session_token: str
+    actor: str
+    role: str
+    tenant: str
+    idle_minutes: int
+    max_hours: int
+
+
+class SetupTokenOut(BaseModel):
+    setup_token: str
 
 
 class MeOut(BaseModel):

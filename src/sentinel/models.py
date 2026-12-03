@@ -120,6 +120,40 @@ class Analyst(Base):
     api_key_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    email: Mapped[str | None] = mapped_column(String(254), unique=True, index=True, nullable=True)
+    password_hash: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    password_set_at: Mapped[datetime | None] = mapped_column(nullable=True)
+
+    @property
+    def has_password(self) -> bool:
+        return self.password_hash is not None
+
+
+class AuthToken(Base):
+    """Bearer secrets for people: sign-in sessions and one-time password setup links.
+
+    Only the SHA-256 of a token is stored."""
+
+    __tablename__ = "auth_tokens"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    analyst_id: Mapped[int] = mapped_column(ForeignKey("analysts.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(8))  # "session" or "setup"
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column()
+    last_used_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(nullable=True)
+
+
+class LoginFailure(Base):
+    """One failed sign-in. Keyed by the SHA-256 of the email, never the email itself."""
+
+    __tablename__ = "login_failures"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email_hash: Mapped[str] = mapped_column(String(64), index=True)
+    created_at: Mapped[datetime] = mapped_column(index=True)
 
 
 class AuditEvent(Base):

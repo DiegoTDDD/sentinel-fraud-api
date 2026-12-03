@@ -1,7 +1,7 @@
 // Sentinel fraud desk. No framework, no build step.
 // All server text is rendered through text nodes (FR-305).
 
-const KEY_STORE = "sentinel.apiKey";
+const CRED_STORE = "sentinel.credential";
 const PAGE = 20;
 const SVG_NS = "http://www.w3.org/2000/svg";
 const ACTION_LABEL = {
@@ -25,10 +25,15 @@ const AUDIT_LABEL = {
   "policy.deleted": (e) => `deleted the policy "${e.details.title}"`,
   "analyst.created": (e) => `created the ${e.details.role} account "${e.details.name}"`,
   "analyst.deactivated": (e) => `deactivated the account "${e.details.name}"`,
+  "analyst.password_reset": (e) => `reset the password of "${e.details.name}"`,
+  "auth.login": () => "signed in",
+  "auth.login_failed": () => "had a failed sign-in",
+  "auth.logout": () => "signed out",
+  "auth.password_set": () => "chose a password",
   "sample_data.loaded": (e) => `loaded sample activity (${e.details.transactions} transactions, ${e.details.alerts} alerts)`,
 };
 
-const state = { key: null, status: "open", offset: 0, threshold: 0.7, selected: null, role: null, me: null };
+const state = { cred: null, status: "open", offset: 0, threshold: 0.7, selected: null, role: null, me: null };
 const $ = (id) => document.getElementById(id);
 const phone = () => window.matchMedia("(max-width: 999px)").matches;
 
@@ -72,23 +77,29 @@ const words = (s) => s.replaceAll("_", " ");
 const level = (score) => (score >= state.threshold ? "high" : score >= 0.4 ? "medium" : "low");
 const levelColour = (score) => ({ high: "var(--danger)", medium: "var(--watch)", low: "var(--safe)" })[level(score)];
 
-function storeKey(key) {
-  try { key ? sessionStorage.setItem(KEY_STORE, key) : sessionStorage.removeItem(KEY_STORE); } catch { /* storage unavailable */ }
+// A credential is {type: "session" | "key", value}. It lives in sessionStorage, so it is
+// gone when the window closes, and it is never written to the URL or to localStorage.
+function storeCred(cred) {
+  try { cred ? sessionStorage.setItem(CRED_STORE, JSON.stringify(cred)) : sessionStorage.removeItem(CRED_STORE); } catch { /* storage unavailable */ }
 }
-function loadKey() {
-  try { return sessionStorage.getItem(KEY_STORE); } catch { return null; }
+function loadCred() {
+  try {
+    const c = JSON.parse(sessionStorage.getItem(CRED_STORE) || "null");
+    return c && (c.type === "session" || c.type === "key") && typeof c.value === "string" ? c : null;
+  } catch { return null; }
 }
+const authHeaders = (cred) => (cred.type === "session" ? { Authorization: `Bearer ${cred.value}` } : { "X-API-Key": cred.value });
 
 class ApiError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 
 async function api(path, { method = "GET", body } = {}) {
-  const headers = { "X-API-Key": state.key };
+  const headers = { ...authHeaders(state.cred) };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
-  if (res.status === 401 && state.key) {
-    signOut("Your key was not accepted. Sign in again.");
+  if (res.status === 401 && state.cred) {
+    signOut(state.cred.type === "session" ? "Your session ended. Sign in again." : "Your key was not accepted. Sign in again.");
     throw new ApiError(401, "unauthorised");
   }
   if (!res.ok) {
@@ -112,7 +123,8 @@ function failure(target, what, error) {
 
 function show(view) {
   $("view-signin").hidden = view !== "signin";
-  $("shell").hidden = view === "signin";
+  $("view-setup").hidden = view !== "setup";
+  $("shell").hidden = view === "signin" || view === "setup";
   $("view-queue").hidden = view !== "queue";
   $("view-overview").hidden = view !== "overview";
   for (const a of document.querySelectorAll("[data-nav]")) {
@@ -122,8 +134,10 @@ function show(view) {
 }
 
 async function route() {
-  if (!state.key) { show("signin"); return; }
   const hash = location.hash;
+  const setupMatch = hash.match(/^#\/setup\/([A-Za-z0-9_-]{10,128})$/);
+  if (setupMatch) { showSetup(setupMatch[1]); return; }
+  if (!state.cred) { show("signin"); return; }
   const alertMatch = hash.match(/^#\/alert\/(\d+)$/);
   const view = hash === "#/overview" ? "overview" : "queue";
   show(view);
@@ -146,18 +160,20 @@ async function route() {
 
 // ---------------------------------------------------------------- sign in
 
-async function signIn(key) {
-  state.key = key;
+async function startSession(cred, errorTarget = $("key-error")) {
+  state.cred = cred;
   try {
-    const res = await fetch("/v1/stats", { headers: { "X-API-Key": key } });
+    const res = await fetch("/v1/stats", { headers: authHeaders(cred) });
     if (!res.ok) throw new Error();
     state.threshold = (await res.json()).threshold;
   } catch {
-    state.key = null;
-    $("signin-error").textContent = "That key was not accepted. Check it and try again.";
+    state.cred = null;
+    storeCred(null);
+    errorTarget.textContent = cred.type === "key" ? "That key was not accepted. Check it and try again." : "Your session ended. Sign in again.";
+    show("signin");
     return;
   }
-  storeKey(key);
+  storeCred(cred);
   try {
     state.me = await api("/v1/me");
     state.role = state.me.role;
@@ -175,14 +191,80 @@ async function signIn(key) {
   else await route();
 }
 
+async function signInWithPassword(email, password, button) {
+  const error = $("signin-error");
+  error.textContent = "";
+  button.disabled = true;
+  try {
+    const res = await fetch("/v1/auth/login", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, password }),
+    });
+    if (res.ok) {
+      $("password").value = "";
+      await startSession({ type: "session", value: (await res.json()).session_token }, error);
+      return;
+    }
+    if (res.status === 429) {
+      const minutes = Math.max(1, Math.ceil(Number(res.headers.get("Retry-After") || 900) / 60));
+      error.textContent = `Too many failed attempts. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`;
+    } else if (res.status === 401) {
+      error.textContent = "Email or password is incorrect.";
+    } else {
+      error.textContent = `Sign-in failed (${res.status}). Try again.`;
+    }
+  } catch {
+    error.textContent = "The server did not respond. Check your connection and try again.";
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function showSetup(token) {
+  show("setup");
+  const form = $("setup-form");
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const error = $("setup-error");
+    const password = $("new-password").value;
+    if (password.length < 12) { error.textContent = "Use at least 12 characters."; return; }
+    if (password !== $("confirm-password").value) { error.textContent = "The two passwords do not match."; return; }
+    const button = form.querySelector("button[type=submit]");
+    button.disabled = true;
+    error.textContent = "";
+    try {
+      const res = await fetch("/v1/auth/setup-password", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token, password }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        error.textContent = typeof data.detail === "string" ? data.detail : `Could not save the password (${res.status}).`;
+        return;
+      }
+      form.reset();
+      history.replaceState(null, "", "#/queue"); // drop the one-time token from the address bar
+      await startSession({ type: "session", value: data.session_token });
+    } catch {
+      error.textContent = "The server did not respond. Check your connection and try again.";
+    } finally {
+      button.disabled = false;
+    }
+  };
+  $("new-password").focus();
+}
+
 function signOut(message = "") {
-  state.key = null;
+  if (state.cred?.type === "session") {
+    fetch("/v1/auth/logout", { method: "POST", headers: authHeaders(state.cred) }).catch(() => {});
+  }
+  state.cred = null;
   state.selected = null;
   state.me = null;
-  storeKey(null);
+  storeCred(null);
   $("alerts").replaceChildren();
   $("signin-error").textContent = message;
+  $("key-error").textContent = "";
   $("key").value = "";
+  $("password").value = "";
   if ($("account-sheet").open) $("account-sheet").close();
   show("signin");
 }
@@ -194,7 +276,7 @@ async function offerDemoKey() {
     const { api_key } = await res.json();
     const button = $("use-demo");
     button.hidden = false;
-    button.onclick = () => { $("key").value = api_key; signIn(api_key); };
+    button.onclick = () => startSession({ type: "key", value: api_key }, $("signin-error"));
   } catch { /* no demo here */ }
 }
 
@@ -452,6 +534,8 @@ async function renderOverview() {
   $("figures").replaceChildren(...figures.map(([k, v]) => el("div", {}, el("dt", {}, k), el("dd", {}, v))));
   drawHistogram(s.score_histogram, s.threshold);
   $("activity").hidden = state.role !== "admin";
+  $("team").hidden = state.role !== "admin" || Boolean(state.me?.demo);
+  if (!$("team").hidden) await renderTeam();
   if (state.role === "admin") {
     const log = await api("/v1/audit?limit=15");
     $("activity-list").replaceChildren(...(log.items.length ? log.items.map((e) => el("li", {},
@@ -482,6 +566,94 @@ function drawHistogram(bins, threshold) {
   $("hist-desc").textContent = `Score histogram in ten bins from 0 to 1: ${bins.join(", ")} transactions. Threshold ${threshold.toFixed(2)}. Bar heights use a square-root scale.`;
 }
 
+// ---------------------------------------------------------------- team (admins)
+
+const setupLink = (token) => `${location.origin}/app/#/setup/${token}`;
+
+function handoff(text, token) {
+  $("handoff").hidden = false;
+  $("handoff-text").textContent = text;
+  $("handoff-link").value = setupLink(token);
+  $("handoff-copy").textContent = "Copy link";
+}
+
+async function renderTeam() {
+  const people = await api("/v1/analysts");
+  const rows = people.map((p) => {
+    const status = !p.active ? ["off", "Deactivated"] : !p.email ? ["off", "Key only"] : p.has_password ? ["ready", "Can sign in"] : ["pending", "Invite pending"];
+    const acts = el("div", { class: "acts" });
+    if (p.active && p.email) {
+      acts.append(el("button", { class: "btn ghost small", type: "button", onclick: (e) => resetPassword(p, e.currentTarget) },
+        p.has_password ? "Reset password" : "New invite link"));
+    }
+    if (p.active) {
+      acts.append(el("button", { class: "btn ghost small", type: "button", onclick: (e) => deactivate(p, e.currentTarget) }, "Deactivate"));
+    }
+    return el("li", {},
+      el("div", {},
+        el("span", { class: "name" }, p.name), el("span", { class: `state ${status[0]}` }, status[1]),
+        el("p", { class: "meta" }, `${p.role === "admin" ? "Admin" : "Analyst"}${p.email ? `, ${p.email}` : ""}`)),
+      acts);
+  });
+  $("members").replaceChildren(...(rows.length ? rows : [el("li", {}, el("p", { class: "meta" }, "No one yet. Invite your first analyst below."))]));
+}
+
+async function invite(e) {
+  e.preventDefault();
+  const form = e.currentTarget;
+  const error = $("team-error");
+  const name = $("inv-name").value.trim();
+  const email = $("inv-email").value.trim();
+  if (!name || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { error.textContent = "Enter a name and a valid email."; return; }
+  const button = form.querySelector("button[type=submit]");
+  button.disabled = true;
+  error.textContent = "";
+  try {
+    const created = await api("/v1/analysts", { method: "POST", body: { name, email, role: $("inv-role").value } });
+    form.reset();
+    handoff(`Invited ${created.name}. Send this link so they can choose a password:`, created.setup_token);
+    await renderTeam();
+  } catch (err) {
+    if (err.status !== 401) error.textContent = err.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function resetPassword(person, button) {
+  if (person.has_password && button.dataset.armed !== "1") {
+    button.dataset.armed = "1";
+    button.textContent = "Confirm reset";
+    return;
+  }
+  button.disabled = true;
+  try {
+    const { setup_token } = await api(`/v1/analysts/${person.id}/reset-password`, { method: "POST" });
+    handoff(`${person.name} is signed out everywhere and the old password no longer works. Send this link:`, setup_token);
+    await renderTeam();
+  } catch (err) {
+    if (err.status !== 401) $("team-error").textContent = err.message;
+    button.disabled = false;
+  }
+}
+
+async function deactivate(person, button) {
+  if (button.dataset.armed !== "1") {
+    button.dataset.armed = "1";
+    button.textContent = `Confirm: remove ${person.name}`;
+    button.classList.add("danger");
+    return;
+  }
+  button.disabled = true;
+  try {
+    await api(`/v1/analysts/${person.id}`, { method: "DELETE" });
+    await renderTeam();
+  } catch (err) {
+    if (err.status !== 401) $("team-error").textContent = err.message;
+    button.disabled = false;
+  }
+}
+
 // ---------------------------------------------------------------- install (PWA)
 
 let installPrompt = null;
@@ -508,9 +680,29 @@ if ("serviceWorker" in navigator) {
 
 $("signin-form").addEventListener("submit", (e) => {
   e.preventDefault();
+  const email = $("email").value.trim();
+  const password = $("password").value;
+  if (!email || !password) { $("signin-error").textContent = "Enter your email and password."; return; }
+  signInWithPassword(email, password, e.submitter || e.currentTarget.querySelector("button[type=submit]"));
+});
+$("key-form").addEventListener("submit", (e) => {
+  e.preventDefault();
   const key = $("key").value.trim();
-  if (!key) { $("signin-error").textContent = "Enter your API key."; return; }
-  signIn(key);
+  if (!key) { $("key-error").textContent = "Enter your API key."; return; }
+  startSession({ type: "key", value: key });
+});
+$("toggle-key").addEventListener("click", (e) => {
+  const open = $("key-form").hidden;
+  $("key-form").hidden = !open;
+  e.currentTarget.setAttribute("aria-expanded", String(open));
+  e.currentTarget.textContent = open ? "Hide API key sign-in" : "Sign in with an API key instead";
+  if (open) $("key").focus();
+});
+$("invite-form").addEventListener("submit", invite);
+$("handoff-copy").addEventListener("click", async () => {
+  const input = $("handoff-link");
+  try { await navigator.clipboard.writeText(input.value); $("handoff-copy").textContent = "Copied"; }
+  catch { input.select(); $("handoff-copy").textContent = "Press Ctrl+C"; }
 });
 $("signout").addEventListener("click", () => signOut());
 $("sheet-signout").addEventListener("click", () => signOut());
@@ -532,6 +724,8 @@ for (const b of document.querySelectorAll("[data-status]")) {
 }
 window.addEventListener("hashchange", () => route());
 
-const saved = loadKey();
+const saved = loadCred();
 offerDemoKey();
-if (saved) signIn(saved); else show("signin");
+if (location.hash.startsWith("#/setup/")) route();
+else if (saved) startSession(saved, $("signin-error"));
+else show("signin");

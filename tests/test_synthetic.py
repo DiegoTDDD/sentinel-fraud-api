@@ -37,3 +37,10 @@ def test_fraud_rate_is_realistic_and_patterns_labelled():
     patterns = set(df.loc[df["is_fraud"] == 1, "fraud_pattern"])
     assert {"card_testing", "account_takeover", "high_risk_spree"} <= patterns
     assert (df.loc[df["is_fraud"] == 0, "fraud_pattern"] == "none").all()
+
+
+def test_a_quiet_sample_with_no_transactions_is_an_empty_frame_not_a_crash():
+    """Found while testing 007: 2 customers over 1 day can produce no activity (seed 13)."""
+    df = generate_transactions(n_customers=2, days=1, seed=13)
+    assert len(df) == 0
+    assert {"external_id", "customer_id", "amount", "timestamp", "is_fraud"} <= set(df.columns)

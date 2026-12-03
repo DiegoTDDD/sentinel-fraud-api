@@ -79,3 +79,23 @@ def test_postgres_database_built_by_create_all_is_adopted():
     with engine.connect() as conn:
         assert conn.execute(text("SELECT name FROM tenants")).scalar() == "Legacy Bank"
     engine.dispose()
+
+
+def test_upgrade_from_0002_keeps_analysts_and_adds_sign_in(tmp_path):
+    """Feature 007: a 005/006 database with analysts gains email and password columns."""
+    engine = make_engine(f"sqlite:///{tmp_path / 'v0002.db'}")
+    cfg = alembic_config()
+    with engine.begin() as conn:
+        cfg.attributes["connection"] = conn
+        command.upgrade(cfg, "0002")
+        conn.execute(text("INSERT INTO tenants (name, api_key_hash, alert_threshold, created_at) "
+                          "VALUES ('Acme', 'k1', 0.7, '2026-12-01 12:00:00')"))
+        conn.execute(text("INSERT INTO analysts (tenant_id, name, role, api_key_hash, active, "
+                          "created_at) VALUES (1, 'Ana', 'analyst', 'k2', 1, "
+                          "'2026-12-01 12:00:00')"))
+    run_migrations(engine)
+    assert current_revision(engine) == head_revision() == "0003"
+    with engine.connect() as conn:
+        row = conn.execute(text("SELECT name, email, password_hash FROM analysts")).one()
+    assert tuple(row) == ("Ana", None, None)
+    assert {"auth_tokens", "login_failures"} <= set(inspect(engine).get_table_names())

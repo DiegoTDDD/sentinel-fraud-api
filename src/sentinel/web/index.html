@@ -24,13 +24,40 @@
       <h1>Sentinel</h1>
       <p class="lede">The fraud desk for card payments: every alert scored, explained and decided.</p>
       <form id="signin-form" novalidate>
-        <label for="key">API key</label>
-        <input id="key" name="key" type="password" autocomplete="off" spellcheck="false" placeholder="sk_..." required>
+        <label for="email">Work email</label>
+        <input id="email" name="email" type="email" autocomplete="username" spellcheck="false" inputmode="email" required>
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
         <p class="error" id="signin-error" role="alert"></p>
         <button class="btn primary wide" type="submit">Sign in</button>
         <button class="btn ghost wide" id="use-demo" type="button" hidden>Try the demo</button>
       </form>
-      <p class="fine">Your key stays in this window and is cleared when you close it.</p>
+      <form id="key-form" novalidate hidden>
+        <label for="key">API key</label>
+        <input id="key" name="key" type="password" autocomplete="off" spellcheck="false" placeholder="sk_..." required>
+        <p class="error" id="key-error" role="alert"></p>
+        <button class="btn primary wide" type="submit">Sign in with key</button>
+      </form>
+      <button class="linklike" id="toggle-key" type="button" aria-controls="key-form" aria-expanded="false">Sign in with an API key instead</button>
+      <p class="fine">You stay signed in for up to 12 hours, or until 60 minutes without activity. Closing the window signs you out.</p>
+    </div>
+  </section>
+
+  <!-- Choose a password (setup link) -->
+  <section class="signin" id="view-setup" hidden>
+    <div class="signin-card">
+      <img class="signin-logo" src="icons/logo.svg" alt="" width="72" height="72">
+      <h1>Choose your password</h1>
+      <p class="lede">Your admin invited you to Sentinel. This link works once.</p>
+      <form id="setup-form" novalidate>
+        <label for="new-password">New password</label>
+        <input id="new-password" name="new-password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required aria-describedby="pw-rule">
+        <p class="fine" id="pw-rule">At least 12 characters. A few unrelated words are easy to remember and hard to guess.</p>
+        <label for="confirm-password">Type it again</label>
+        <input id="confirm-password" name="confirm-password" type="password" autocomplete="new-password" required>
+        <p class="error" id="setup-error" role="alert"></p>
+        <button class="btn primary wide" type="submit">Save password and sign in</button>
+      </form>
     </div>
   </section>
 
@@ -100,6 +127,26 @@
           <button class="btn ghost" id="seed-overview" type="button">Load sample activity</button>
           <p class="fine" id="seed-overview-status" aria-live="polite"></p>
         </div>
+        <section class="panel team" id="team" aria-labelledby="team-title" hidden>
+          <div class="team-head">
+            <h2 id="team-title">Team</h2>
+            <p class="fine">People sign in with their email. Invites and password resets give you a one-time link to send them; it works for 72 hours.</p>
+          </div>
+          <ul class="members" id="members"></ul>
+          <form class="invite" id="invite-form" novalidate>
+            <div class="field"><label for="inv-name">Name</label><input id="inv-name" type="text" maxlength="80" autocomplete="off" required></div>
+            <div class="field"><label for="inv-email">Email</label><input id="inv-email" type="email" maxlength="254" autocomplete="off" required></div>
+            <div class="field"><label for="inv-role">Role</label>
+              <select id="inv-role"><option value="analyst">Analyst</option><option value="admin">Admin</option></select></div>
+            <button class="btn primary" type="submit">Invite</button>
+          </form>
+          <p class="error" id="team-error" role="alert"></p>
+          <div class="handoff" id="handoff" hidden aria-live="polite">
+            <p id="handoff-text"></p>
+            <div class="row"><input id="handoff-link" type="text" readonly aria-label="Setup link"><button class="btn ghost small" id="handoff-copy" type="button">Copy link</button></div>
+            <p class="fine">Send it privately. Sentinel shows it only now.</p>
+          </div>
+        </section>
         <section class="panel activity" id="activity" aria-labelledby="activity-title" hidden>
           <h2 id="activity-title">Recent activity</h2>
           <ol class="timeline" id="activity-list"></ol>

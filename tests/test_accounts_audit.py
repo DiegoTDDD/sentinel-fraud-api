@@ -159,7 +159,7 @@ def test_audit_details_hold_no_secrets_and_short_notes(client, team):
     assert decided["details"]["decision"] == "legitimate"
     assert len(decided["details"]["note"]) <= 200
     changed = next(e for e in items if e["action"] == "analyst.created")
-    assert changed["details"] == {"name": "Ana", "role": "analyst"}
+    assert changed["details"] == {"name": "Ana", "role": "analyst", "password_sign_in": False}
 
 
 def test_audit_trail_is_append_only_over_http(client, team):

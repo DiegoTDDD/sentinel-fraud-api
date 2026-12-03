@@ -30,8 +30,9 @@ Features shipped: **001** fraud scoring core, **002** policy retrieval with an a
 | **Fast** | p95 of 8.7 ms per scoring request on a laptop (target: 150 ms). |
 | **Investigator** | One call turns an alert into a dossier: matched fraud typologies, evidence, recommended action, priority and the policy sections behind them (BM25 retrieval over a default pack plus each tenant's own policies). |
 | **Grounded AI** | An optional LLM (local Ollama or any OpenAI-compatible API) writes the summary; it never picks the action, and sentences citing unretrieved sections or contradicting the action are removed. Without a model, a template writes it. |
+| **Sign-in for people** | Analysts sign in with email and password (scrypt), get sessions that expire after 60 idle minutes or 12 hours, and are locked out for 15 minutes after five failed attempts. Admins invite people with one-time links; integrations keep API keys. |
 | **Analyst desk** | A web dashboard served by the API itself: alert queue with a risk ruler per alert, case file, one-click investigation with clickable policy citations, decisions, and an overview of the score distribution. No build step, no third-party scripts, strict Content-Security-Policy. |
-| **Tested** | 151 tests, written before the code (Spec Kit + TDD), including a model-quality floor, retrieval and investigation evaluation sets, and LLM guardrails. |
+| **Tested** | 185 tests, written before the code (Spec Kit + TDD), including a model-quality floor, retrieval and investigation evaluation sets, and LLM guardrails. |
 
 ## Architecture
 
@@ -182,6 +183,29 @@ curl -X POST localhost:8000/v1/analysts -H "X-API-Key: $TENANT_KEY" \
 | Change settings, manage policies and accounts, load sample data | no | yes |
 | Read the audit trail | no | yes |
 
+### Signing in
+
+People sign in with email and password; machines keep API keys.
+
+1. An admin invites someone with an email (from the app's Overview, or the API). Sentinel returns a one-time setup link, valid 72 hours:
+   ```bash
+   curl -X POST localhost:8000/v1/analysts -H "X-API-Key: $TENANT_KEY" -H "Content-Type: application/json" \
+     -d '{"name": "Marina", "email": "marina@bank.com", "role": "analyst"}'
+   # -> "setup_token": "st_..."   open /app/#/setup/st_...
+   ```
+2. The person opens the link and chooses a password (12 to 128 characters, not on a common-password list, not containing their email). The token sits in the URL fragment, so it never reaches server logs, and the app removes it from the address bar.
+3. `POST /v1/auth/login` returns a session; every route accepts `Authorization: Bearer <session>` with that person's role.
+
+| Rule | Value |
+|---|---|
+| Password hashing | scrypt, N=2^14, r=8, p=1, per-password salt, parameters stored with the hash |
+| Session | 256-bit random token, only its SHA-256 stored; ends after 60 idle minutes, 12 hours, sign-out, reset or deactivation |
+| Guessing | 5 failures for an email in 15 minutes lock it for 15 minutes (429 with `Retry-After`), for unknown emails too; failure records hold a hash of the email, never the email |
+| Enumeration | Wrong email, wrong password, inactive account and pending invite all get the same message; unknown emails still cost one hash |
+| Reset | `POST /v1/analysts/{id}/reset-password`: old password and all sessions stop working, a new setup link is issued |
+
+Sign-ins, failed sign-ins on real accounts, sign-outs, passwords set and resets go to the audit trail. Details in [specs/007-analyst-sign-in](specs/007-analyst-sign-in/spec.md).
+
 Every decision, investigation, threshold change, policy change, account change and sample load is written to an append-only `audit_events` table in the same database transaction as the change, with who did it and what changed (no keys; notes cut to 200 characters). Decided alerts carry `decided_by`. Deactivating an account revokes its key immediately.
 
 ## Database migrations
@@ -245,14 +269,15 @@ After the three features shipped, a full review (coverage run, code read-through
 **What this project is not (yet):** it is a portfolio-grade system, not a production deployment at a bank.
 
 - **Synthetic data only.** The metrics show the pipeline works end to end; they say nothing about performance on a real portfolio, which would need labelled production data, calibration and drift monitoring.
-- **API keys, not logins.** Analysts have personal keys and roles, but there are no passwords, single sign-on or key expiry.
+- **No MFA or single sign-on yet.** People sign in with email and password (feature 007); there is no second factor, no SAML/OIDC, and API keys for integrations do not expire.
+- **Setup links are handed over by the admin.** Sentinel does not send email; the admin copies the one-time link to the person.
 - **Limited abuse protection.** Only sample loading is rate-limited, in memory, per process.
 - **Keyword retrieval.** BM25 finds policies by shared words; it misses paraphrases that semantic search would catch.
 - **Small local LLM.** `llama3.2:3b` sometimes cites a valid but less relevant section; the guardrails keep it grounded, not insightful.
 - **Fixed currency rates** for amount normalisation.
 - **Free hosting.** The demo sleeps after inactivity (first request can take about a minute) and its data resets on restart.
 - **Deploys are manual.** The Render service builds from the public repository URL, so a push does not deploy by itself: deploy from the Render dashboard (*Manual Deploy > Deploy latest commit*) after CI passes.
-- **CI runs on SQLite.** PostgreSQL runs through `docker-compose.test.yml` (145 passed on PostgreSQL 16 on 2026-12-01); the PostgreSQL job in `.github/workflows/ci.yml` is not active.
+- **CI runs on SQLite.** PostgreSQL runs through `docker-compose.test.yml` (186 passed on PostgreSQL 16 on 2026-12-03); the PostgreSQL job in `.github/workflows/ci.yml` is not active.
 
 ## How it was built
 
@@ -277,7 +302,7 @@ src/sentinel/
   models.py      SQLAlchemy entities
   schemas.py     request/response contracts
   cli.py         generate | train | create-tenant
-tests/           151 tests: features, data, model quality, API, alerts, isolation,
+tests/           185 tests: features, data, model quality, API, alerts, isolation,
                  retrieval, investigator, guardrails, dashboard, review regressions,
                  accounts and audit, migrations (+2 PostgreSQL-only, +1 live LLM, opt-in)
 
@@ -297,7 +322,7 @@ O Sentinel é o backend de um SaaS para times de prevenção a fraude. Empresas 
 
 **Investigador (entrega 002):** para cada alerta, monta um dossiê com os padrões de fraude encontrados, as evidências, a ação recomendada, a prioridade e as seções de política que se aplicam (busca BM25 no pacote padrão e nas políticas próprias de cada empresa). Um modelo de linguagem opcional (Ollama local ou API compatível com OpenAI) escreve o resumo, mas nunca decide a ação; frases que citam seções não recuperadas ou que contradizem a ação são removidas. Testado ao vivo com `llama3.2:3b`: o teste revelou uma frase que sugeria outra ação, o que levou à checagem de coerência.
 
-**Destaques:** explicação das 3 principais razões de cada score; isolamento total entre empresas, com testes próprios; o mesmo código de features no treino e em produção; avaliação com divisão temporal e um padrão de fraude difícil de propósito, para não inflar as métricas; versão do modelo atrelada aos parâmetros e à impressão digital dos dados; p95 de 8,7 ms por requisição; 151 testes escritos antes do código.
+**Destaques:** explicação das 3 principais razões de cada score; isolamento total entre empresas, com testes próprios; o mesmo código de features no treino e em produção; avaliação com divisão temporal e um padrão de fraude difícil de propósito, para não inflar as métricas; versão do modelo atrelada aos parâmetros e à impressão digital dos dados; p95 de 8,7 ms por requisição; 185 testes escritos antes do código.
 
 **Métricas do modelo de referência** (holdout temporal com 25 mil transações): ROC-AUC 0,994, PR-AUC 0,904, recall de 89,6% com 1% de falso positivo. Os dados são sintéticos: os números mostram que o pipeline funciona de ponta a ponta, não o desempenho numa carteira real.
 
@@ -305,7 +330,9 @@ O Sentinel é o backend de um SaaS para times de prevenção a fraude. Empresas 
 
 **Painel do analista (entrega 003):** site servido pela própria API, com fila de alertas ordenada por risco (cada linha tem uma régua com o score e o limite da empresa), pasta do caso, investigação com um clique e citações clicáveis, registro de decisão e visão geral com a distribuição dos scores. Sem etapa de build, sem scripts de terceiros e com política de segurança de conteúdo restrita. O teste no navegador revelou que uma compra de US$ 2,55 era explicada como "valor alto"; a explicação foi corrigida e ganhou teste.
 
-**Revisão e limitações:** uma revisão completa depois das três entregas encontrou oito problemas, todos corrigidos com testes: o sinal de "madrugada" era calculado em UTC (uma compra às 22h em Brasília virava 1h da manhã); qualquer visitante podia alterar o demo compartilhado; a regra de 90 dias da política não era aplicada; dados de exemplo podiam entrar em empresas reais; o painel travava em caso de erro; o `/health` não checava o banco; títulos de políticas iam sem escape para o prompt; e a linha de comando não tinha testes. O projeto é de nível portfólio, não de produção: usa só dados sintéticos, os analistas usam chaves pessoais em vez de login com senha, e a busca de políticas é por palavras-chave.
+**Revisão e limitações:** uma revisão completa depois das três entregas encontrou oito problemas, todos corrigidos com testes: o sinal de "madrugada" era calculado em UTC (uma compra às 22h em Brasília virava 1h da manhã); qualquer visitante podia alterar o demo compartilhado; a regra de 90 dias da política não era aplicada; dados de exemplo podiam entrar em empresas reais; o painel travava em caso de erro; o `/health` não checava o banco; títulos de políticas iam sem escape para o prompt; e a linha de comando não tinha testes. O projeto é de nível portfólio, não de produção: usa só dados sintéticos e a busca de políticas é por palavras-chave.
+
+**Login com e-mail e senha (entrega 007):** os analistas entram com e-mail e senha, não mais colando chave de API. O admin convida pelo app e recebe um link de uso único (vale 72 horas) para a pessoa criar a própria senha; o admin nunca vê a senha. Senhas com hash scrypt, sessão que termina após 60 minutos parado ou 12 horas, bloqueio de 15 minutos depois de cinco tentativas erradas (inclusive para e-mails que não existem, para não revelar quem tem conta), redefinição de senha que derruba todas as sessões, e tudo isso registrado na auditoria. Chaves de API continuam para integrações entre sistemas. Ainda não há segundo fator (MFA) nem login corporativo (SSO).
 
 **App para PC e celular (entrega 006):** visual novo de console escuro para plantão de fraude, com um medidor de risco em cada caso, barra lateral no PC e abas embaixo no celular. Instala como app pelo navegador (Chrome, Edge ou Opera no Windows; Chrome no Android; Safari no iPhone) e há um pacote Android (`.aab`) pronto para a Play Store, gerado com Bubblewrap e assinado com uma chave guardada fora do repositório.
 

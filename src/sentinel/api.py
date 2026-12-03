@@ -19,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from sentinel import __version__, services
+from sentinel import __version__, auth, services
 from sentinel.config import get_settings
 from sentinel.db import make_engine, make_session_factory
 from sentinel.llm import build_narrator
@@ -38,6 +38,7 @@ from sentinel.schemas import (
     BulkOut,
     DecisionIn,
     InvestigationOut,
+    LoginIn,
     MeOut,
     PolicyDocumentOut,
     PolicyIn,
@@ -46,17 +47,21 @@ from sentinel.schemas import (
     ScoreOut,
     SeedIn,
     SeedOut,
+    SessionOut,
+    SetupPasswordIn,
+    SetupTokenOut,
     StatsOut,
     TenantSettings,
     TransactionIn,
     TransactionOut,
 )
-from sentinel.security import hash_api_key
+from sentinel.security import PasswordRejected, hash_api_key
 
 DESCRIPTION = """
 Sentinel scores card transactions for fraud risk, explains every score in plain
 language and opens alerts for analysts to review. All endpoints under `/v1` are
-scoped to the tenant that owns the `X-API-Key`.
+scoped to the caller's tenant. Integrations send `X-API-Key`; people sign in with
+email and password at `/v1/auth/login` and send `Authorization: Bearer <session>`.
 """
 
 
@@ -153,13 +158,32 @@ def get_session(request: Request) -> Iterator[Session]:
 SessionDep = Annotated[Session, Depends(get_session)]
 
 
+def bearer_token(authorization: str | None) -> str | None:
+    if not authorization:
+        return None
+    scheme, _, token = authorization.partition(" ")
+    return token.strip() or None if scheme.lower() == "bearer" else None
+
+
 def get_principal(session: SessionDep,
-                  x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None
+                  x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
+                  authorization: Annotated[str | None, Header()] = None
                   ) -> services.Principal:
-    principal = services.principal_by_key(session, x_api_key) if x_api_key else None
+    """Machines send ``X-API-Key``; people send ``Authorization: Bearer <session>``."""
+    token = bearer_token(authorization)
+    if x_api_key and token:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST,
+                            "Send either an API key or a session, not both.")
+    principal = None
+    if x_api_key:
+        principal = services.principal_by_key(session, x_api_key)
+    elif token:
+        found = auth.analyst_by_session(session, token)
+        principal = services.principal_for(*found) if found else None
     if principal is None:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or missing API key",
-                            headers={"WWW-Authenticate": "ApiKey"})
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED,
+                            "Sign in again: the API key or session is missing, invalid or "
+                            "expired.", headers={"WWW-Authenticate": "Bearer"})
     return principal
 
 
@@ -370,8 +394,81 @@ def _register_routes(app: FastAPI) -> None:
     def create_analyst(body: AnalystIn, request: Request, session: SessionDep,
                        tenant: TenantDep, admin: AdminDep) -> AnalystCreated:
         forbid_on_demo(request, tenant)
-        analyst, key = services.create_analyst(session, tenant, body.name, body.role, by=admin)
-        return AnalystCreated(**AnalystOut.model_validate(analyst).model_dump(), api_key=key)
+        try:
+            analyst, key, setup_token = services.create_analyst(
+                session, tenant, body.name, body.role, by=admin, email=body.email)
+        except services.EmailTaken:
+            raise HTTPException(status.HTTP_409_CONFLICT,
+                                "That email already has an account.") from None
+        return AnalystCreated(**AnalystOut.model_validate(analyst).model_dump(), api_key=key,
+                              setup_token=setup_token)
+
+    @app.post("/v1/analysts/{analyst_id}/reset-password", response_model=SetupTokenOut,
+              tags=["accounts"])
+    def reset_password(analyst_id: int, request: Request, session: SessionDep,
+                       tenant: TenantDep, admin: AdminDep) -> SetupTokenOut:
+        forbid_on_demo(request, tenant)
+        try:
+            token = services.reset_password(session, tenant, analyst_id, by=admin)
+        except ValueError as e:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from None
+        if token is None:
+            raise NOT_FOUND
+        return SetupTokenOut(setup_token=token)
+
+    def who(session: Session, analyst) -> services.Principal:
+        return services.principal_for(analyst, session.get(Tenant, analyst.tenant_id))
+
+    def session_out(session: Session, analyst, token: str) -> SessionOut:
+        tenant = session.get(Tenant, analyst.tenant_id)
+        return SessionOut(session_token=token, actor=analyst.name, role=analyst.role,
+                          tenant=tenant.name,
+                          idle_minutes=int(auth.SESSION_IDLE.total_seconds() // 60),
+                          max_hours=int(auth.SESSION_MAX.total_seconds() // 3600))
+
+    @app.post("/v1/auth/login", response_model=SessionOut, tags=["sign-in"])
+    def login(body: LoginIn, session: SessionDep):
+        try:
+            analyst, token = auth.login(session, body.email, body.password)
+        except auth.AuthError as e:
+            return JSONResponse({"detail": e.message}, status_code=e.status,
+                                headers={"Retry-After": str(e.retry_after)})
+        if token is None:
+            if analyst is not None:
+                services.audit(session, who(session, analyst),
+                               "auth.login_failed", "analyst", analyst.id)
+            session.commit()
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, auth.BAD_LOGIN)
+        auth.prune_failures(session)
+        services.audit(session, who(session, analyst),
+                       "auth.login", "analyst", analyst.id)
+        session.commit()
+        return session_out(session, analyst, token)
+
+    @app.post("/v1/auth/setup-password", response_model=SessionOut, tags=["sign-in"])
+    def setup_password(body: SetupPasswordIn, session: SessionDep):
+        try:
+            analyst, token = auth.set_password_with_token(session, body.token, body.password)
+        except auth.AuthError as e:
+            session.rollback()
+            raise HTTPException(e.status, e.message) from None
+        except PasswordRejected as e:
+            session.rollback()
+            raise HTTPException(422, str(e)) from None
+        services.audit(session, who(session, analyst),
+                       "auth.password_set", "analyst", analyst.id)
+        session.commit()
+        return session_out(session, analyst, token)
+
+    @app.post("/v1/auth/logout", status_code=204, tags=["sign-in"])
+    def logout(session: SessionDep, principal: PrincipalDep,
+               authorization: Annotated[str | None, Header()] = None) -> Response:
+        token = bearer_token(authorization)
+        if token:
+            auth.logout(session, token)
+            services.audit(session, principal, "auth.logout", "analyst", principal.analyst_id)
+            session.commit()
+        return Response(status_code=204)
 
     @app.get("/v1/analysts", response_model=list[AnalystOut], tags=["accounts"])
     def list_analysts(session: SessionDep, tenant: TenantDep, admin: AdminDep):

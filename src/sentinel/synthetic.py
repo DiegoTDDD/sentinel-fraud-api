@@ -98,7 +98,10 @@ def generate_transactions(n_customers: int = 2000, days: int = 45, seed: int = 4
         if rng.random() < fraud_victim_rate:
             rows.extend(_fraud_episode(rng, cid, home, ticket, start_day, days))
 
-    df = pd.DataFrame(rows).sort_values(["timestamp", "customer_id"], kind="stable")
+    columns = ["customer_id", "amount", "currency", "merchant_category", "channel", "country",
+               "timestamp", "is_fraud", "fraud_pattern"]
+    df = pd.DataFrame(rows, columns=columns).sort_values(["timestamp", "customer_id"],
+                                                         kind="stable")
     df = df.reset_index(drop=True)
     df.insert(0, "external_id", [f"tx-{seed}-{i:07d}" for i in range(len(df))])
     return df

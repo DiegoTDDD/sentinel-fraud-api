@@ -15,6 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from sentinel import auth
 from sentinel.config import MEDIUM_RISK_FLOOR, get_settings
 from sentinel.features import HISTORY_WINDOW, compute_features
 from sentinel.investigator import Evidence, Narrator, analyze
@@ -401,16 +402,49 @@ def seed_demo(session: Session, tenant: Tenant, scorer: Scorer, customers: int, 
 
 # ----------------------------------------------------------------- accounts
 
+class EmailTaken(Exception):
+    pass
+
+
 def create_analyst(session: Session, tenant: Tenant, name: str, role: str,
-                   by: Principal | None = None) -> tuple[Analyst, str]:
+                   by: Principal | None = None, email: str | None = None
+                   ) -> tuple[Analyst, str, str | None]:
+    """Create an account; returns (analyst, API key, setup token or None). Secrets shown once."""
+    if email is not None:
+        email = auth.normalise_email(email)
+        if auth.email_taken(session, email):
+            raise EmailTaken
     key = generate_api_key()
-    analyst = Analyst(tenant_id=tenant.id, name=name, role=role, api_key_hash=hash_api_key(key))
+    analyst = Analyst(tenant_id=tenant.id, name=name, role=role, api_key_hash=hash_api_key(key),
+                      email=email)
     session.add(analyst)
     session.flush()
+    setup_token = auth.issue_setup_token(session, analyst) if email else None
     audit(session, by, "analyst.created", "analyst", analyst.id,
-          details={"name": name, "role": role})
+          details={"name": name, "role": role, "password_sign_in": email is not None})
     session.commit()
-    return analyst, key
+    return analyst, key, setup_token
+
+
+def reset_password(session: Session, tenant: Tenant, analyst_id: int,
+                   by: Principal | None = None) -> str | None:
+    """New setup link for an analyst of this tenant; None when not found."""
+    analyst = session.scalar(select(Analyst).where(Analyst.id == analyst_id,
+                                                   Analyst.tenant_id == tenant.id,
+                                                   Analyst.active.is_(True)))
+    if analyst is None:
+        return None
+    if analyst.email is None:
+        raise ValueError("This account signs in with a key only; it has no email.")
+    token = auth.reset_password(session, analyst)
+    audit(session, by, "analyst.password_reset", "analyst", analyst.id,
+          details={"name": analyst.name})
+    session.commit()
+    return token
+
+
+def principal_for(analyst: Analyst, tenant: Tenant) -> Principal:
+    return Principal(tenant, analyst.name, analyst.role, analyst.id)
 
 
 def list_analysts(session: Session, tenant: Tenant) -> list[Analyst]:
@@ -426,6 +460,7 @@ def deactivate_analyst(session: Session, tenant: Tenant, analyst_id: int,
         return False
     if analyst.active:
         analyst.active = False
+        auth.revoke_all(session, analyst.id)
         audit(session, by, "analyst.deactivated", "analyst", analyst.id,
               details={"name": analyst.name})
         session.commit()

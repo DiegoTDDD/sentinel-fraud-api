@@ -48,7 +48,7 @@ h2 { font-size: 1.05rem; font-weight: 700; }
 h3 { font-size: 0.95rem; font-weight: 700; }
 p { margin: 0; }
 a { color: var(--iris); }
-button, input, textarea { font: inherit; color: inherit; }
+button, input, select, textarea { font: inherit; color: inherit; }
 [hidden] { display: none !important; }
 :focus-visible { outline: 2px solid var(--iris); outline-offset: 2px; border-radius: 4px; }
 .skip { position: absolute; left: -999px; top: 8px; background: var(--panel); padding: 8px 12px; z-index: 50; }
@@ -83,12 +83,17 @@ button, input, textarea { font: inherit; color: inherit; }
 .lede { color: var(--muted); margin: 8px auto 32px; max-width: 32ch; }
 .signin form { display: grid; gap: 10px; text-align: left; }
 label { font-weight: 700; font-size: 0.85rem; }
-input[type="password"], input[type="text"], textarea {
+input[type="password"], input[type="text"], input[type="email"], select, textarea {
   width: 100%; min-height: 46px; padding: 10px 14px; border-radius: var(--r-s);
-  border: 1px solid var(--line); background: var(--panel);
+  border: 1px solid var(--line); background: var(--panel); color: var(--ink);
 }
-input:focus-visible, textarea:focus-visible { outline-offset: 0; border-color: var(--iris); }
+.panel input, .panel select, .panel textarea { background: var(--abyss); }
+input:focus-visible, select:focus-visible, textarea:focus-visible { outline-offset: 0; border-color: var(--iris); }
 .signin .fine { margin-top: 20px; }
+.signin form + form { margin-top: 18px; }
+.signin #pw-rule { margin: -4px 0 6px; text-align: left; }
+.linklike { background: none; border: 0; color: var(--iris); font-weight: 700; cursor: pointer; padding: 10px 0 0; }
+.linklike:hover { text-decoration: underline; }
 
 /* ---------------- shell ---------------- */
 .shell { display: grid; grid-template-columns: var(--rail) 1fr; min-height: 100dvh; }
@@ -200,6 +205,22 @@ main { outline: none; min-width: 0; }
 .histogram svg { width: 100%; height: auto; display: block; }
 .histogram text { font: 600 12px var(--sans); fill: var(--muted); }
 .activity { margin-top: 20px; }
+.team { margin-top: 20px; }
+.team-head { display: grid; gap: 4px; }
+.members { list-style: none; margin: 14px 0 0; padding: 0; }
+.members li { display: grid; grid-template-columns: 1fr auto; gap: 6px 14px; align-items: center; padding: 12px 0; border-top: 1px solid var(--line); }
+.members li:first-child { border-top: 0; }
+.members .name { font-weight: 800; }
+.members .meta { color: var(--muted); font-size: 0.84rem; overflow-wrap: anywhere; }
+.members .state { font-size: 0.78rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; margin-left: 6px; }
+.members .state.ready { color: var(--safe); background: color-mix(in srgb, var(--safe) 14%, transparent); }
+.members .state.pending { color: var(--watch); background: color-mix(in srgb, var(--watch) 14%, transparent); }
+.members .state.off { color: var(--muted); background: var(--raised); }
+.members .acts { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.invite { display: grid; grid-template-columns: 1.2fr 1.6fr 0.9fr auto; gap: 10px; align-items: end; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
+.invite .field { display: grid; gap: 4px; }
+.handoff { margin-top: 12px; padding: 14px 16px; border-radius: var(--r-s); background: var(--raised); display: grid; gap: 8px; }
+.handoff .row input { flex: 1 1 240px; min-width: 0; font-size: 0.85rem; }
 .timeline { list-style: none; margin: 12px 0 0; padding: 0; }
 .timeline li { display: grid; grid-template-columns: 120px 1fr; gap: 14px; padding: 10px 0; border-top: 1px solid var(--line); }
 .timeline li:first-child { border-top: 0; }
@@ -253,6 +274,9 @@ main { outline: none; min-width: 0; }
   .figures { grid-template-columns: 1fr 1fr; }
   .overview { padding: 18px 14px 32px; }
   .timeline li { grid-template-columns: 1fr; gap: 2px; }
+  .invite { grid-template-columns: 1fr; }
+  .members li { grid-template-columns: 1fr; }
+  .members .acts { justify-content: flex-start; }
   .histogram text { font-size: 22px; }
 }
 
